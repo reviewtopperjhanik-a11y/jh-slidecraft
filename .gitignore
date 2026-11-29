@@ -1,0 +1,42 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Dependencies
+node_modules
+.pnpm-store
+
+# Build output
+dist
+dist-ssr
+*.local
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+# Env
+.env
+.env.*
+!.env.example
+
+# TypeScript
+*.tsbuildinfo
+
+# Android build artifacts (keep the native project in git)
+android/.gradle
+android/app/build
+android/build
+android/local.properties
+android/.idea
+android/app/release
+*.jks
+*.keystore
+!android/app/debug.keystore
+
+# Capacitor assets cache
+assets/.cache
