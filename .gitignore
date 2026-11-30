@@ -37,6 +37,7 @@ android/app/release
 *.jks
 *.keystore
 !android/app/debug.keystore
+*.apk
 
 # Capacitor assets cache
 assets/.cache
