@@ -1,9 +1,10 @@
 import { PROVIDERS, type ProviderId } from '@/config/providers';
-import type { ThemeId } from '@/config/themes';
+import { getTemplate, type ThemeCategory, type ThemeId } from '@/config/themes';
 import type {
   GeneratedDeck,
   GeneratedSlide,
   GenerationInput,
+  LayoutPreset,
   ReferenceImage,
   SlideLayout,
   StudioImage,
@@ -271,14 +272,43 @@ function languageInstruction(language: string): string {
   return known[language] ?? `Write every field in ${language}.`;
 }
 
+/**
+ * Template art direction. Falls back to the category tone so a template synced
+ * from GitHub (or an older deck id) never produces an empty instruction.
+ */
+const CATEGORY_TONE: Record<ThemeCategory, string> = {
+  academic: 'Formal and teachable: define the idea, explain it, then give the implication.',
+  business: 'Decisive and outcome-led: lead with the recommendation, then the numbers behind it.',
+  engineering: 'Precise and procedural: the constraint, the mechanism, then the result.',
+  medical: 'Calm, evidence-led and clinically precise; never sensational.',
+  pitch: 'Confident and energetic: short active sentences, one clear takeaway per slide.',
+  minimal: 'Quiet and high-signal: remove filler, prefer plain nouns and short clauses.',
+};
+
+/**
+ * How a template's preferred layout reads in a prompt. Preset ids such as
+ * `twoColumn` are editor compositions, not values of the AI `layout` enum, so
+ * they are described as intent rather than emitted as a layout token.
+ */
+const LAYOUT_INTENT: Record<LayoutPreset, string> = {
+  blank: 'a clean content slide with generous whitespace',
+  title: 'a strong opening title slide',
+  twoColumn: 'two balanced columns of detail on content slides',
+  comparison: 'a balanced side-by-side comparison on content slides',
+  kpi: 'one or two headline numbers with generous whitespace',
+  timeline: 'a left-to-right sequence, only when the content is truly chronological',
+  arrowFlow: 'a short 3–4 label flow, only when the content is truly sequential',
+  pyramid: 'a 3–4 tier hierarchy, only when the content is truly hierarchical',
+  table: 'a compact 2–4 column table, only for structured comparisons',
+  chart: 'one chart, only for real numeric trends',
+};
+
 function themeInstruction(theme: ThemeId): string {
-  const notes: Record<ThemeId, string> = {
-    editorial: 'Editorial, restrained, confident. Short clauses and precise nouns.',
-    classroom: 'Clear and teachable. Explain the idea simply and concretely.',
-    vivid: 'Energetic and memorable. Use crisp, active language.',
-    minimal: 'Minimal, quiet, high-signal. Remove filler.',
-  };
-  return notes[theme];
+  const template = getTemplate(theme);
+  if (!template) return 'Balanced, clear and professional.';
+  const tone = template.tone ?? CATEGORY_TONE[template.category];
+  const intent = LAYOUT_INTENT[template.layoutPreset] ?? 'clear, well-spaced content slides';
+  return `Visual template "${template.name}" (${template.category}). ${tone} Composition preference: ${intent}. The Design Skill always wins when the slide's real content calls for a different layout.`;
 }
 
 function errorFromStatus(status: number, detail: string): AiGenerationError {

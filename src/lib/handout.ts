@@ -1,4 +1,4 @@
-import { DECK_THEMES } from '@/config/themes';
+import { getTheme } from '@/config/themes';
 import type { GeneratedDeck } from '@/features/studio/types';
 import { openExternal } from './external';
 import { saveExportBlob, shareSavedExport, isNativeExport } from './native-export';
@@ -12,7 +12,7 @@ function escapeHtml(value: string): string {
 }
 
 export function handoutHtml(deck: GeneratedDeck): string {
-  const theme = DECK_THEMES[deck.theme];
+  const theme = getTheme(deck.theme);
   const font = deck.language === 'bn' || deck.language === 'bilingual'
     ? '"Noto Sans Bengali Variable", sans-serif'
     : 'Manrope, sans-serif';

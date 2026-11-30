@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Offline-first AI presentation studio for Android. Editable PowerPoint decks by JH Soft Corporation.",
   "scripts": {
     "dev": "node ./scripts/vite-run.mjs",

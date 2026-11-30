@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "name": "JH SlideCraft — Extra Templates",
+  "description": "Optional second pack for the JH SlideCraft template library. Synced on demand from GitHub.",
+  "templates": [
+    {
+      "id": "aurora",
+      "name": "Aurora",
+      "category": "pitch",
+      "layoutPreset": "kpi",
+      "palette": {
+        "background": "0A0F1E",
+        "surface": "131A2E",
+        "text": "EEF2FF",
+        "muted": "9FB0CE",
+        "accent": "2DD4BF",
+        "accentSoft": "0F3B3A",
+        "font": "Manrope"
+      },
+      "tone": "Dark, cinematic and calm. One luminous idea per slide; let the numbers breathe."
+    },
+    {
+      "id": "terracotta",
+      "name": "Terracotta",
+      "category": "academic",
+      "layoutPreset": "twoColumn",
+      "palette": {
+        "background": "FBF4EE",
+        "surface": "FFFFFF",
+        "text": "2A1A12",
+        "muted": "7A6558",
+        "accent": "C2410C",
+        "accentSoft": "FDE4D6",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "cobalt-report",
+      "name": "Cobalt Report",
+      "category": "business",
+      "layoutPreset": "table",
+      "palette": {
+        "background": "F4F7FB",
+        "surface": "FFFFFF",
+        "text": "0B1B2B",
+        "muted": "5A6E82",
+        "accent": "1D4ED8",
+        "accentSoft": "DBEAFE",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "nanotech",
+      "name": "Nanotech",
+      "category": "engineering",
+      "layoutPreset": "arrowFlow",
+      "palette": {
+        "background": "081018",
+        "surface": "0F1A24",
+        "text": "ECF6FB",
+        "muted": "8FAEC0",
+        "accent": "22D3EE",
+        "accentSoft": "0B3040",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "cardiology",
+      "name": "Cardiology",
+      "category": "medical",
+      "layoutPreset": "kpi",
+      "palette": {
+        "background": "FDF6F6",
+        "surface": "FFFFFF",
+        "text": "2A1215",
+        "muted": "7C5A60",
+        "accent": "C81E3C",
+        "accentSoft": "FFE4E6",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "summit",
+      "name": "Summit",
+      "category": "pitch",
+      "layoutPreset": "comparison",
+      "palette": {
+        "background": "F7F7F5",
+        "surface": "FFFFFF",
+        "text": "111111",
+        "muted": "6E6E6E",
+        "accent": "0F766E",
+        "accentSoft": "CCFBF1",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "slate-lecture",
+      "name": "Slate Lecture",
+      "category": "academic",
+      "layoutPreset": "twoColumn",
+      "palette": {
+        "background": "F3F5F8",
+        "surface": "FFFFFF",
+        "text": "0F172A",
+        "muted": "64748B",
+        "accent": "334155",
+        "accentSoft": "E2E8F0",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "fintech",
+      "name": "Fintech",
+      "category": "business",
+      "layoutPreset": "kpi",
+      "palette": {
+        "background": "0B1220",
+        "surface": "121A2B",
+        "text": "EEF3FB",
+        "muted": "9EB0C8",
+        "accent": "4ADE80",
+        "accentSoft": "123322",
+        "font": "Manrope"
+      },
+      "tone": "Confident product story: problem, metric, product, traction, ask."
+    },
+    {
+      "id": "robotics",
+      "name": "Robotics",
+      "category": "engineering",
+      "layoutPreset": "timeline",
+      "palette": {
+        "background": "F5F7FA",
+        "surface": "FFFFFF",
+        "text": "101828",
+        "muted": "5F6B7A",
+        "accent": "7C3AED",
+        "accentSoft": "EDE9FE",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "pediatric",
+      "name": "Pediatric",
+      "category": "medical",
+      "layoutPreset": "timeline",
+      "palette": {
+        "background": "FFFBF5",
+        "surface": "FFFFFF",
+        "text": "2A1E12",
+        "muted": "7A6A55",
+        "accent": "EA580C",
+        "accentSoft": "FFEDD5",
+        "font": "Manrope"
+      }
+    },
+    {
+      "id": "keynote-noir",
+      "name": "Keynote Noir",
+      "category": "pitch",
+      "layoutPreset": "comparison",
+      "palette": {
+        "background": "0A0A0B",
+        "surface": "141416",
+        "text": "FAFAFA",
+        "muted": "A1A1AA",
+        "accent": "F5F5F5",
+        "accentSoft": "2A2A2E",
+        "font": "Manrope"
+      },
+      "tone": "Monochrome and restrained. Type does the work; no decoration for decoration's sake."
+    },
+    {
+      "id": "quiet-ivory",
+      "name": "Quiet Ivory",
+      "category": "minimal",
+      "layoutPreset": "twoColumn",
+      "palette": {
+        "background": "FCFBF7",
+        "surface": "FFFFFF",
+        "text": "1C1917",
+        "muted": "7A7268",
+        "accent": "0F766E",
+        "accentSoft": "CCFBF1",
+        "font": "Manrope"
+      }
+    }
+  ]
+}

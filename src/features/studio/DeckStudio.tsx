@@ -6,7 +6,7 @@ import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/useToast';
 import { DECK_LANGUAGES, type DeckLanguageId } from '@/config/languages';
 import { PROVIDERS } from '@/config/providers';
-import { THEME_IDS, type ThemeId } from '@/config/themes';
+import { getTemplate, listTemplates, type TemplateDefinition, type ThemeId } from '@/config/themes';
 import { useByok } from '@/features/byok/useByok';
 import { useSettings } from '@/features/settings/useSettings';
 import { useI18n } from '@/i18n/useI18n';
@@ -15,6 +15,12 @@ import { useBackHandler } from '@/lib/back-navigation';
 import { exportHandout } from '@/lib/handout';
 import { blobToBase64, compressImage } from '@/lib/image-compression';
 import { extractPdfText } from '@/lib/pdf-import';
+import {
+  clearRemoteTemplates,
+  hydrateRemoteTemplates,
+  syncTemplatesFromGithub,
+  TemplateSyncError,
+} from '@/lib/template-sync';
 import { useGeneration } from '@/lib/useGeneration';
 import { buildElementsForSlide } from './slide-elements';
 import { DeckPreview } from './DeckPreview';
@@ -72,6 +78,9 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [language, setLanguage] = useState<DeckLanguageId>(deckLanguage);
   const [slideCount, setSlideCount] = useState(10);
   const [theme, setTheme] = useState<ThemeId>('editorial');
+  const [templates, setTemplates] = useState<TemplateDefinition[]>(() => listTemplates());
+  const [syncingTemplates, setSyncingTemplates] = useState(false);
+  const [templateSync, setTemplateSync] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [history, setHistory] = useState<GeneratedDeck[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -87,6 +96,17 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
     setLanguage(deckLanguage);
   }, [deckLanguage]);
 
+  // Register templates synced in an earlier session (no network needed).
+  useEffect(() => {
+    let cancelled = false;
+    void hydrateRemoteTemplates().then(() => {
+      if (!cancelled) setTemplates(listTemplates());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const outputLanguage = useMemo(() => {
     if (language === 'custom') return customDeckLanguage.trim();
     return language;
@@ -96,10 +116,36 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
     () => DECK_LANGUAGES.map((option) => ({ value: option.id, label: t.settings.language.deckOptions[option.id] })),
     [t],
   );
-  const themeOptions = useMemo(
-    () => THEME_IDS.map((id) => ({ value: id, label: t.studio.controls.themes[id] })),
-    [t],
-  );
+  const syncTemplates = useCallback(async () => {
+    setSyncingTemplates(true);
+    setTemplateSync(null);
+    try {
+      const result = await syncTemplatesFromGithub();
+      setTemplates(listTemplates());
+      // A re-sync can drop the template that was selected.
+      setTheme((current) => (getTemplate(current) ? current : 'editorial'));
+      setTemplateSync({
+        tone: 'ok',
+        text: t.studio.controls.syncDone.replace('{count}', String(result.total)),
+      });
+    } catch (error) {
+      const code = error instanceof TemplateSyncError ? error.code : 'network';
+      setTemplateSync({
+        tone: 'error',
+        text: code === 'invalid' ? t.studio.controls.syncInvalid : t.studio.controls.syncFailed,
+      });
+    } finally {
+      setSyncingTemplates(false);
+    }
+  }, [t]);
+
+  const removeSyncedTemplates = useCallback(async () => {
+    await clearRemoteTemplates();
+    setTemplates(listTemplates());
+    setTemplateSync(null);
+    // A removed template can no longer render, so fall back to the default.
+    setTheme((current) => (getTemplate(current)?.remote ? 'editorial' : current));
+  }, []);
 
   const humanTouchScore = useMemo(
     () => (generation.deck ? computeHumanTouchScore(generation.deck.slides) : 0),
@@ -424,7 +470,9 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
           canGenerate={canGenerate}
           generating={generation.status === 'generating'}
           languageOptions={languageOptions}
-          themeOptions={themeOptions}
+          templates={templates}
+          syncingTemplates={syncingTemplates}
+          templateSync={templateSync}
           customLanguage={customDeckLanguage}
           onOpenSettings={onOpenSettings}
           onModeChange={setMode}
@@ -433,6 +481,8 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
           onLanguageChange={setLanguage}
           onSlideCountChange={setSlideCount}
           onThemeChange={setTheme}
+          onSyncTemplates={() => void syncTemplates()}
+          onClearRemoteTemplates={() => void removeSyncedTemplates()}
           onImages={(files) => void handleImages(files)}
           onReference={(file) => void handleReference(file)}
           onPdf={(file) => void handlePdf(file)}

@@ -117,6 +117,25 @@ Run it again after `npm run cap:add` so the Android densities are written into t
 
 ---
 
+## Template library
+
+54 presentation palettes ship inside the app, grouped into **Academic, Business,
+Engineering, Medical, Pitch and Minimal**. Each template is a small data record:
+six colours, a font and a preferred layout composition. The library is entirely
+offline; nothing is fetched until you ask for it.
+
+Open **Input → Theme** to browse the gallery, filter by category, and preview
+every palette. **Sync more from GitHub** downloads an optional JSON pack on
+demand, validates every entry, registers it in the live theme registry and
+caches it in Capacitor Preferences, so synced templates survive restarts and
+work offline. **Remove synced** clears the cache and returns to the 54 built-ins.
+
+Template packs are plain JSON; the format and limits are documented in
+[`templates/README.md`](templates/README.md). Point the build at another pack
+with `VITE_TEMPLATE_PACK_URL` (see the same file).
+
+---
+
 ## Security model
 
 - API keys are encrypted **before** they touch Preferences/localStorage.
@@ -155,5 +174,12 @@ This repository includes a GitHub Actions workflow (`.github/workflows/ci.yml`) 
 - Configures `release-please` to create GitHub Releases on `main` pushes.
 
 See `.github/workflows/ci.yml` for the full workflow definition.
+
+## License
+
+**Proprietary — All Rights Reserved.** Copyright © 2026 JH Soft Corporation.
+The source code, themes, templates, assets and documentation may not be copied,
+modified, redistributed or used to build a competing product without prior
+written permission. See [`LICENSE`](LICENSE) for the full terms.
 
 © 2026 JH Soft Corporation. All rights reserved.

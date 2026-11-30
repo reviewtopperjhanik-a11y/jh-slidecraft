@@ -8,14 +8,15 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { SelectField } from '@/components/ui/SelectField';
 import { StatusPill } from '@/components/ui/StatusPill';
 import type { Dictionary } from '@/i18n/en';
 import type { DeckLanguageId } from '@/config/languages';
-import type { ThemeId } from '@/config/themes';
+import type { TemplateDefinition, ThemeId } from '@/config/themes';
 import type { ReferenceImage, StudioImage, StudioInputMode } from '../types';
+import { TemplateGallery, TemplateTrigger, type TemplateSyncNote } from '../TemplateGallery';
 
 interface SelectOption {
   value: string;
@@ -39,7 +40,9 @@ export interface InputPageProps {
   canGenerate: boolean;
   generating: boolean;
   languageOptions: SelectOption[];
-  themeOptions: SelectOption[];
+  templates: TemplateDefinition[];
+  syncingTemplates: boolean;
+  templateSync: TemplateSyncNote | null;
   customLanguage: string;
   onOpenSettings: () => void;
   onModeChange: (mode: StudioInputMode) => void;
@@ -48,6 +51,8 @@ export interface InputPageProps {
   onLanguageChange: (value: DeckLanguageId) => void;
   onSlideCountChange: (value: number) => void;
   onThemeChange: (value: ThemeId) => void;
+  onSyncTemplates: () => void;
+  onClearRemoteTemplates: () => void;
   onImages: (files: FileList | null) => void;
   onReference: (file: File | undefined) => void;
   onPdf: (file: File | undefined) => void;
@@ -64,12 +69,15 @@ export function InputPage(props: InputPageProps) {
   const {
     t, mode, topic, content, pdfLabel, pdfBusy, images, referenceImage,
     language, slideCount, theme, connected, providerLabel, canGenerate, generating,
-    languageOptions, themeOptions, customLanguage, onOpenSettings, onModeChange,
+    languageOptions, templates, syncingTemplates, templateSync,
+    customLanguage, onOpenSettings, onModeChange,
     onTopicChange, onContentChange, onLanguageChange, onSlideCountChange, onThemeChange,
+    onSyncTemplates, onClearRemoteTemplates,
     onImages, onReference, onPdf, onPhotoNote, onVoice, onRemoveImage, onUpdateTags,
     onRemoveReference, onGenerate, onBlankDeck,
   } = props;
 
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const referenceInput = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -277,7 +285,13 @@ export function InputPage(props: InputPageProps) {
               </div>
             </div>
           )}
-          <SelectField label={t.studio.controls.theme} value={theme} onChange={(event) => onThemeChange(event.target.value as ThemeId)} options={themeOptions} />
+          <TemplateTrigger
+            t={t}
+            templates={templates}
+            value={theme}
+            open={templatesOpen}
+            onToggle={() => setTemplatesOpen((open) => !open)}
+          />
         </div>
         {language === 'custom' ? (
           <div className="mt-4 flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
@@ -285,6 +299,19 @@ export function InputPage(props: InputPageProps) {
             <input type="range" min={5} max={30} value={slideCount} onChange={(event) => onSlideCountChange(Number(event.target.value))} aria-label={t.studio.controls.slides} className="h-2 w-full accent-iris" />
             <span className="w-8 shrink-0 text-right text-[14px] font-bold text-ink">{slideCount}</span>
           </div>
+        ) : null}
+        {templatesOpen ? (
+          <TemplateGallery
+            t={t}
+            templates={templates}
+            value={theme}
+            syncing={syncingTemplates}
+            sync={templateSync}
+            onSelect={onThemeChange}
+            onSync={onSyncTemplates}
+            onClearRemote={onClearRemoteTemplates}
+            onClose={() => setTemplatesOpen(false)}
+          />
         ) : null}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
           <p className="text-[11.5px] text-muted">{t.studio.controls.themeHint}</p>
