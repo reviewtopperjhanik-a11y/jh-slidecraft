@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
 
+// Signing credentials are injected by CI via environment variables.
+// Locally, if no keystore is present, release falls back to unsigned.
+def releaseKeystore = file('release.keystore')
+def keystorePassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
+def keyAlias = System.getenv('KEY_ALIAS') ?: 'jhslidecraft'
+def keyPassword = System.getenv('KEY_PASSWORD') ?: ''
+
 android {
     namespace = "com.jhsoft.slidecraft"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,10 +23,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseKeystore.exists()) {
+                storeFile releaseKeystore
+                storePassword keystorePassword
+                keyAlias keyAlias
+                keyPassword keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (releaseKeystore.exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }
