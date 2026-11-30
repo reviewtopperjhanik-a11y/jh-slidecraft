@@ -86,12 +86,16 @@ export async function postJson<T>(
   timeoutMs = 120_000,
 ): Promise<JsonResponse<T>> {
   const started = performance.now();
+  // CapacitorHttp does not infer the content type from `data`. Without this
+  // header Android sends the body incorrectly and Gemini reports
+  // "GenerateContentRequest.contents: contents is not specified".
+  const requestHeaders = { 'Content-Type': 'application/json', ...headers };
 
   if (Capacitor.isNativePlatform()) {
     try {
       const response = await CapacitorHttp.post({
         url,
-        headers,
+        headers: requestHeaders,
         data: body as Record<string, unknown>,
         connectTimeout: timeoutMs,
         readTimeout: timeoutMs,
@@ -111,7 +115,7 @@ export async function postJson<T>(
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
+      headers: requestHeaders,
       body: JSON.stringify(body),
       signal: controller.signal,
       cache: 'no-store',

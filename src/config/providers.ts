@@ -29,13 +29,15 @@ export const PROVIDERS: Record<ProviderId, ProviderDefinition> = {
     shortName: 'Gemini',
     keyUrl: 'https://aistudio.google.com/app/apikey',
     docsUrl: 'https://ai.google.dev/gemini-api/docs',
-    defaultModel: 'gemini-3.8-flash',
+    defaultModel: 'gemini-2.5-flash',
     vision: 'yes',
     keyPattern: /^AIza[0-9A-Za-z_-]{20,}$/,
+    // Real Google AI Studio model IDs. The custom model field in the engine
+    // panel still lets users paste newer IDs without an app update.
     models: [
-      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', badge: 'fast' },
-      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', badge: 'fast' },
-      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', badge: 'reasoning' },
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', badge: 'fast' },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', badge: 'free' },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', badge: 'reasoning' },
     ],
   },
   openrouter: {
