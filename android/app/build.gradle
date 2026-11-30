@@ -3,9 +3,9 @@ apply plugin: 'com.android.application'
 // Signing credentials are injected by CI via environment variables.
 // Locally, if no keystore is present, release falls back to unsigned.
 def releaseKeystore = file('release.keystore')
-def keystorePassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
-def keyAlias = System.getenv('KEY_ALIAS') ?: 'jhslidecraft'
-def keyPassword = System.getenv('KEY_PASSWORD') ?: ''
+def ksStorePassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
+def ksAliasName = System.getenv('KEY_ALIAS') ?: 'jhslidecraft'
+def ksKeyPassword = System.getenv('KEY_PASSWORD') ?: ''
 
 android {
     namespace = "com.jhsoft.slidecraft"
@@ -27,9 +27,9 @@ android {
         release {
             if (releaseKeystore.exists()) {
                 storeFile releaseKeystore
-                storePassword keystorePassword
-                keyAlias keyAlias
-                keyPassword keyPassword
+                storePassword ksStorePassword
+                keyAlias ksAliasName
+                keyPassword ksKeyPassword
             }
         }
     }
