@@ -39,7 +39,7 @@ function curated(provider: ProviderId, model: string): boolean {
   return PROVIDERS[provider].models.some((option) => option.id === model);
 }
 
-export function AiEnginePanel() {
+export function AiEnginePanel({ onKeySaved }: { onKeySaved?: () => void } = {}) {
   const { t } = useI18n();
   const toast = useToast();
   const {
@@ -54,6 +54,7 @@ export function AiEnginePanel() {
     markVerified,
   } = useByok();
 
+  const [inspectedProvider, setInspectedProvider] = useState<ProviderId>(activeProvider);
   const [drafts, setDrafts] = useState<Record<ProviderId, string>>({
     gemini: '',
     openrouter: '',
@@ -86,38 +87,45 @@ export function AiEnginePanel() {
     };
   }, []);
 
-  const provider = PROVIDERS[activeProvider];
-  const saved = meta[activeProvider];
-  const draft = drafts[activeProvider];
-  const modelInput = modelInputs[activeProvider];
-  const custom = customModes[activeProvider];
-  const test: TestState = tests[activeProvider] ?? { status: 'idle' };
+  const provider = PROVIDERS[inspectedProvider];
+  const saved = meta[inspectedProvider];
+  const draft = drafts[inspectedProvider];
+  const modelInput = modelInputs[inspectedProvider];
+  const custom = customModes[inspectedProvider];
+  const test: TestState = tests[inspectedProvider] ?? { status: 'idle' };
 
   function selectProvider(next: ProviderId) {
-    setActiveProvider(next);
+    setInspectedProvider(next);
     setShowKey(false);
     setConfirmRemove(false);
     setFormError(null);
   }
 
+  function makeActive() {
+    if (inspectedProvider === activeProvider || !meta[inspectedProvider]) return;
+    tapHaptic();
+    setActiveProvider(inspectedProvider);
+    toast.show(t.settings.ai.activeSet(PROVIDERS[inspectedProvider].name), 'success');
+  }
+
   function updateDraft(value: string) {
-    setDrafts((current) => ({ ...current, [activeProvider]: value }));
-    setTests((current) => ({ ...current, [activeProvider]: { status: 'idle' } }));
+    setDrafts((current) => ({ ...current, [inspectedProvider]: value }));
+    setTests((current) => ({ ...current, [inspectedProvider]: { status: 'idle' } }));
     setFormError(null);
   }
 
   function updateModel(value: string) {
-    setModelInputs((current) => ({ ...current, [activeProvider]: value }));
-    if (value.trim()) setModel(activeProvider, value);
+    setModelInputs((current) => ({ ...current, [inspectedProvider]: value }));
+    if (value.trim()) setModel(inspectedProvider, value);
     setFormError(null);
   }
 
   function handleModelSelect(value: string) {
     if (value === CUSTOM_VALUE) {
-      setCustomModes((current) => ({ ...current, [activeProvider]: true }));
+      setCustomModes((current) => ({ ...current, [inspectedProvider]: true }));
       return;
     }
-    setCustomModes((current) => ({ ...current, [activeProvider]: false }));
+    setCustomModes((current) => ({ ...current, [inspectedProvider]: false }));
     updateModel(value);
   }
 
@@ -133,7 +141,7 @@ export function AiEnginePanel() {
         return;
       }
       try {
-        key = await getKey(activeProvider);
+        key = await getKey(inspectedProvider);
       } catch {
         setFormError('decrypt');
         return;
@@ -141,22 +149,22 @@ export function AiEnginePanel() {
     }
 
     setBusy('test');
-    setTests((current) => ({ ...current, [activeProvider]: { status: 'testing' } }));
-    const result = await testProviderKey(activeProvider, key);
+    setTests((current) => ({ ...current, [inspectedProvider]: { status: 'testing' } }));
+    const result = await testProviderKey(inspectedProvider, key);
     setBusy(null);
 
     if (result.ok) {
       setTests((current) => ({
         ...current,
-        [activeProvider]: { status: 'ok', latencyMs: result.latencyMs },
+        [inspectedProvider]: { status: 'ok', latencyMs: result.latencyMs },
       }));
       if (!typed && saved) {
-        await markVerified(activeProvider, new Date().toISOString()).catch(() => undefined);
+        await markVerified(inspectedProvider, new Date().toISOString()).catch(() => undefined);
       }
     } else {
       setTests((current) => ({
         ...current,
-        [activeProvider]: { status: 'error', code: result.code, detail: result.detail },
+        [inspectedProvider]: { status: 'error', code: result.code, detail: result.detail },
       }));
     }
   }
@@ -177,12 +185,14 @@ export function AiEnginePanel() {
     setFormError(null);
     try {
       const verifiedAt = test.status === 'ok' ? new Date().toISOString() : null;
-      await saveKey(activeProvider, key, verifiedAt);
-      setDrafts((current) => ({ ...current, [activeProvider]: '' }));
-      setTests((current) => ({ ...current, [activeProvider]: { status: 'idle' } }));
+      await saveKey(inspectedProvider, key, verifiedAt);
+      setActiveProvider(inspectedProvider);
+      setDrafts((current) => ({ ...current, [inspectedProvider]: '' }));
+      setTests((current) => ({ ...current, [inspectedProvider]: { status: 'idle' } }));
       setShowKey(false);
       tapHaptic();
       toast.show(t.settings.ai.saved, 'success');
+      onKeySaved?.();
     } catch {
       setFormError('save_failed');
     } finally {
@@ -194,8 +204,8 @@ export function AiEnginePanel() {
     if (busy) return;
     setBusy('remove');
     try {
-      await removeKey(activeProvider);
-      setTests((current) => ({ ...current, [activeProvider]: { status: 'idle' } }));
+      await removeKey(inspectedProvider);
+      setTests((current) => ({ ...current, [inspectedProvider]: { status: 'idle' } }));
       setConfirmRemove(false);
       toast.show(t.settings.ai.removed, 'info');
     } catch {
@@ -223,11 +233,27 @@ export function AiEnginePanel() {
         <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
           {t.settings.ai.activeLabel}
         </p>
-        <ProviderPicker value={activeProvider} onChange={selectProvider} meta={meta} />
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-0.5">
-          <p className="text-[12px] leading-relaxed text-muted">{t.providers[activeProvider].tagline}</p>
+        <ProviderPicker value={inspectedProvider} onChange={selectProvider} meta={meta} />
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <p className="text-[12px] leading-relaxed text-muted">
+            {t.settings.ai.activeNow(PROVIDERS[activeProvider].name)}
+          </p>
+          {inspectedProvider !== activeProvider && saved ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={makeActive}
+              className="min-h-9 px-3 text-[12px]"
+            >
+              {t.settings.ai.setActive}
+            </Button>
+          ) : null}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-0.5">
+          <p className="text-[12px] leading-relaxed text-muted">{t.providers[inspectedProvider].tagline}</p>
           <span className="inline-flex items-center gap-1 rounded-full border border-white/90 bg-white/65 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-ink-soft">
-            {t.providers[activeProvider].vision}
+            {t.providers[inspectedProvider].vision}
           </span>
         </div>
       </div>
@@ -291,7 +317,7 @@ export function AiEnginePanel() {
             ) : (
               <span className="space-y-0.5">
                 <span className="block">{t.settings.ai.keyHelper}</span>
-                <span className="block font-mono text-[11px] text-slate-500">{t.providers[activeProvider].keyHint}</span>
+                <span className="block font-mono text-[11px] text-slate-500">{t.providers[inspectedProvider].keyHint}</span>
               </span>
             )
           }

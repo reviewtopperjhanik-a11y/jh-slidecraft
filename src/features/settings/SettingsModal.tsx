@@ -20,11 +20,13 @@ export function SettingsModal({
   onClose,
   initialTab = 'ai',
   onOpenDeveloper,
+  onKeySaved,
 }: {
   open: boolean;
   onClose: () => void;
   initialTab?: SettingsTab;
   onOpenDeveloper: () => void;
+  onKeySaved?: () => void;
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -49,7 +51,7 @@ export function SettingsModal({
         </Button>
       }
     >
-      <div className="sticky top-0 z-20 -mx-5 -mt-5 mb-5 border-b border-white/80 bg-white/70 px-5 py-3 backdrop-blur-xl sm:-mx-6 sm:px-6">
+      <div className="sticky top-0 z-20 -mx-5 -mt-5 mb-5 border-b border-slate-200 bg-white px-5 py-3 sm:-mx-6 sm:px-6">
         <div
           className="grid grid-cols-3 gap-1 rounded-2xl border border-white/90 bg-white/55 p-1"
           role="tablist"
@@ -100,7 +102,7 @@ export function SettingsModal({
         aria-labelledby="settings-tab-ai"
         hidden={tab !== 'ai'}
       >
-        <AiEnginePanel />
+        <AiEnginePanel onKeySaved={onKeySaved} />
       </div>
       <div
         id="settings-panel-language"

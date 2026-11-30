@@ -1,114 +1,185 @@
-import { useCallback } from 'react';
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/useToast';
 import { useByok } from '@/features/byok/useByok';
+import type { GeneratedDeck, GeneratedSlide, GenerationInput } from '@/features/studio/types';
+import { useI18n } from '@/i18n/useI18n';
+import {
+  AiGenerationError,
+  generateDeck,
+  regenerateSlide,
+  type AiCredentials,
+  type GenerationStep,
+  type ProgressUpdate,
+} from './ai-generation';
+import { buildPptx, downloadPptx, sharePptx, type PptxResult } from './pptx-export';
 
 export type GenerationStatus = 'idle' | 'generating' | 'done' | 'error';
 
-export type GenerationStep = 'title' | 'outline' | 'content' | 'export';
-
-export interface GenerationProgress {
-  step: GenerationStep;
-  percent: number;
-  currentText: string;
-}
-
 export interface GenerationResult {
   success: boolean;
-  error?: {
-    code: string;
-    message: string;
-  };
+  error?: { code: string; message: string };
   fileName?: string;
 }
 
-/** Generate a PptxGenJS presentation from a prompt.
- *  Returns base64-encoded .pptx data for download.
- */
-export async function generatePptx(): Promise<{ success: boolean; fileName: string; fileData?: string }> {
-  // Stub – real PptxGenJS integration wired in Phase 3.
-  return {
-    success: true,
-    fileName: `deck-${Date.now()}.pptx`,
-    fileData: undefined,
-  };
+const INITIAL_PROGRESS: ProgressUpdate = {
+  step: 'outline',
+  percent: 0,
+  currentText: '',
+};
+
+function messageOf(error: unknown): { code: string; message: string } {
+  if (error instanceof AiGenerationError) return { code: error.code, message: error.message };
+  if (error instanceof Error) return { code: 'unknown', message: error.message };
+  return { code: 'unknown', message: 'Something went wrong.' };
 }
 
-/** Hook that provides generation state + the above utility. */
 export function useGeneration() {
-  const { activeProvider, meta } = useByok();
+  const { activeProvider, meta, models, getKey } = useByok();
   const toast = useToast();
+  const { t } = useI18n();
 
-  const [status, setStatus] = useState<'idle' | 'generating' | 'done' | 'error'>('idle');
-  const [progress, setProgress] = useState<{ step: GenerationStep; percent: number; currentText: string }>({
-    step: 'title',
-    percent: 0,
-    currentText: '',
-  });
-  const [result, setResult] = useState<{ success: boolean; error?: { code: string; message: string }; fileName?: string }>({
-    success: false,
-  });
+  const [status, setStatus] = useState<GenerationStatus>('idle');
+  const [progress, setProgress] = useState<ProgressUpdate>(INITIAL_PROGRESS);
+  const [result, setResult] = useState<GenerationResult>({ success: false });
+  const [deck, setDeckState] = useState<GeneratedDeck | null>(null);
+  const [pptx, setPptx] = useState<PptxResult | null>(null);
+  const [slideBusy, setSlideBusy] = useState<number | null>(null);
+  const deckRef = useRef<GeneratedDeck | null>(null);
 
-  const generateFromTopic = useCallback(async (topic: string) => {
-    setStatus('generating');
-    setProgress({ step: 'title', percent: 5, currentText: `${topic}…` });
-
-    try {
-      if (!meta[activeProvider!]) {
-        setStatus('idle');
-        setResult({ success: false });
-        toast.show('No API key saved', 'error');
-        return;
-      }
-      // Simulate progress steps
-      await new Promise((r) => setTimeout(r, 600));
-      setProgress({ step: 'outline', percent: 30, currentText: 'Outlining slides…' });
-      await new Promise((r) => setTimeout(r, 600));
-      setProgress({ step: 'content', percent: 60, currentText: 'Generating content…' });
-
-      // Call the utility (real PptxGenJS would go here)
-      const data = await generatePptx();
-
-      setStatus('done');
-      setProgress({ step: 'export', percent: 100, currentText: 'Complete' });
-      setResult({ success: true, fileName: data.fileName });
-
-      toast.show('Deck generated', 'success');
-    } catch (err: any) {
-      setStatus('error');
-      setResult({ success: false, error: { code: 'unknown', message: err.message } });
-      toast.show('Error generating deck', 'error');
+  const credentials = useCallback(async (): Promise<AiCredentials> => {
+    if (!meta[activeProvider]) {
+      throw new AiGenerationError('no_key', t.studio.errors.noKey);
     }
-  }, [activeProvider, meta, toast]);
+    const key = await getKey(activeProvider);
+    return { provider: activeProvider, key, model: models[activeProvider] };
+  }, [activeProvider, getKey, meta, models, t]);
 
-  const exportPptx = useCallback((fileData: string, fileName: string) => {
-    try {
-      const byteCharacters = atob(fileData);
-      const byteNumbers = new Uint8Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
+  const commitDeck = useCallback(async (nextDeck: GeneratedDeck) => {
+    deckRef.current = nextDeck;
+    setDeckState(nextDeck);
+    const exported = await buildPptx(nextDeck);
+    setPptx(exported);
+    return exported;
+  }, []);
+
+  const generate = useCallback(
+    async (input: GenerationInput) => {
+      setStatus('generating');
+      setResult({ success: false });
+      setDeckState(null);
+      deckRef.current = null;
+      setPptx(null);
+      setProgress({ step: 'outline', percent: 4, currentText: t.studio.progress.preparing });
+
+      try {
+        const auth = await credentials();
+        const generated = await generateDeck(input, auth, setProgress);
+        setProgress({ step: 'export', percent: 96, currentText: t.studio.progress.exporting });
+        const exported = await commitDeck(generated);
+        setStatus('done');
+        setProgress({ step: 'export', percent: 100, currentText: t.studio.progress.complete });
+        setResult({ success: true, fileName: exported.fileName });
+        toast.show(t.studio.toast.generated, 'success');
+      } catch (error) {
+        const failure = messageOf(error);
+        setStatus('error');
+        setResult({ success: false, error: failure });
+        toast.show(failure.message, 'error');
       }
-      const blob = new Blob([byteNumbers], {
-        type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      toast.show('Could not export deck', 'error');
+    },
+    [commitDeck, credentials, t, toast],
+  );
+
+  const exportDeck = useCallback(async () => {
+    try {
+      const current = pptx ?? (deckRef.current ? await buildPptx(deckRef.current) : null);
+      if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
+      if (!pptx) setPptx(current);
+      downloadPptx(current.base64, current.fileName);
+      toast.show(t.studio.toast.exported, 'success');
+    } catch (error) {
+      toast.show(messageOf(error).message, 'error');
     }
-  }, [toast]);
+  }, [pptx, t, toast]);
+
+  const shareDeck = useCallback(async () => {
+    try {
+      const current = pptx ?? (deckRef.current ? await buildPptx(deckRef.current) : null);
+      if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
+      if (!pptx) setPptx(current);
+      const outcome = await sharePptx(current.base64, current.fileName);
+      toast.show(outcome === 'shared' ? t.studio.toast.shared : t.studio.toast.exported, 'success');
+    } catch (error) {
+      toast.show(messageOf(error).message, 'error');
+    }
+  }, [pptx, t, toast]);
+
+  const recreate = useCallback(
+    async (index: number, input: GenerationInput) => {
+      const current = deckRef.current;
+      if (!current || slideBusy !== null) return;
+      setSlideBusy(index);
+      try {
+        const auth = await credentials();
+        const recreated = await regenerateSlide(current, index, input, auth, setProgress);
+        const nextDeck: GeneratedDeck = {
+          ...current,
+          slides: current.slides.map((slide, slideIndex) =>
+            slideIndex === index ? recreated : slide,
+          ),
+        };
+        await commitDeck(nextDeck);
+        toast.show(t.studio.toast.slideRecreated, 'success');
+      } catch (error) {
+        toast.show(messageOf(error).message, 'error');
+      } finally {
+        setSlideBusy(null);
+      }
+    },
+    [commitDeck, credentials, slideBusy, t, toast],
+  );
+
+  const replaceSlide = useCallback(
+    async (index: number, slide: GeneratedSlide) => {
+      const current = deckRef.current;
+      if (!current) return;
+      const nextDeck: GeneratedDeck = {
+        ...current,
+        slides: current.slides.map((item, slideIndex) => (slideIndex === index ? slide : item)),
+      };
+      try {
+        await commitDeck(nextDeck);
+        toast.show(t.studio.toast.slideSaved, 'success');
+      } catch (error) {
+        toast.show(messageOf(error).message, 'error');
+      }
+    },
+    [commitDeck, t, toast],
+  );
+
+  const clearDeck = useCallback(() => {
+    deckRef.current = null;
+    setDeckState(null);
+    setPptx(null);
+    setStatus('idle');
+    setResult({ success: false });
+    setProgress(INITIAL_PROGRESS);
+  }, []);
 
   return {
     status,
     progress,
     result,
-    generateFromTopic,
-    exportPptx,
+    deck,
+    pptx,
+    slideBusy,
+    generate,
+    exportDeck,
+    shareDeck,
+    recreate,
+    replaceSlide,
+    clearDeck,
   };
 }
+
+export type { GenerationStep, ProgressUpdate };

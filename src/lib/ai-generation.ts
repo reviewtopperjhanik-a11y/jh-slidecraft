@@ -1,0 +1,476 @@
+import { PROVIDERS, type ProviderId } from '@/config/providers';
+import type { ThemeId } from '@/config/themes';
+import type {
+  GeneratedDeck,
+  GeneratedSlide,
+  GenerationInput,
+  ReferenceImage,
+  SlideLayout,
+  StudioImage,
+} from '@/features/studio/types';
+import { sourceText } from '@/features/studio/types';
+import { chunkText } from './api-resilience';
+import { postJson } from './http';
+
+export type GenerationStep = 'outline' | 'content' | 'polish' | 'export';
+
+export interface ProgressUpdate {
+  step: GenerationStep;
+  percent: number;
+  currentText: string;
+}
+
+export interface AiCredentials {
+  provider: ProviderId;
+  key: string;
+  model: string;
+}
+
+export class AiGenerationError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'AiGenerationError';
+    this.code = code;
+  }
+}
+
+interface GeminiResponse {
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string }> };
+  }>;
+  error?: { message?: string };
+}
+
+interface ChatResponse {
+  choices?: Array<{ message?: { content?: string } }>;
+  error?: { message?: string };
+  message?: string;
+}
+
+interface OutlinePayload {
+  title?: string;
+  slides?: Array<{ title?: string; type?: string }>;
+}
+
+interface ContentPayload {
+  slides?: Array<{
+    title?: string;
+    bullets?: unknown[];
+    notes?: string;
+    imageTags?: unknown[];
+  }>;
+}
+
+interface PolishPayload {
+  slides?: Array<{
+    title?: string;
+    bullets?: unknown[];
+    notes?: string;
+    layout?: string;
+    imageIndex?: number | null;
+  }>;
+}
+
+interface RawSlide {
+  title: string;
+  type: SlideLayout;
+  bullets: string[];
+  notes: string;
+  imageTags: string[];
+  imageIndex: number | null;
+}
+
+type JsonPart = { text: string } | { inline_data: { mime_type: string; data: string } };
+type ChatPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+const MAX_SOURCE_CHARS = 18_000;
+const MAX_IMAGES = 3;
+
+function asText(value: unknown, fallback = ''): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+function asLines(value: unknown, max = 5): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => asText(item))
+    .filter(Boolean)
+    .slice(0, max);
+}
+
+function layoutFrom(value: unknown): SlideLayout {
+  const text = asText(value).toLowerCase();
+  if (text === 'title' || text === 'section' || text === 'conclusion' || text === 'content') {
+    return text;
+  }
+  return 'content';
+}
+
+function dataUrlParts(dataUrl: string): { mimeType: string; data: string } {
+  const match = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
+  if (!match) return { mimeType: 'image/jpeg', data: dataUrl };
+  return { mimeType: match[1] ?? 'image/jpeg', data: match[2] ?? '' };
+}
+
+function imageCatalog(images: StudioImage[]): string {
+  if (images.length === 0) return 'No attached images. Use imageIndex: null.';
+  return images
+    .map((image, index) => `[${index}] ${image.name} — tags: ${image.tags.join(', ') || 'untagged'}`)
+    .join('\n');
+}
+
+function languageInstruction(language: string): string {
+  const known: Record<string, string> = {
+    en: 'Write every field in natural English.',
+    bn: 'Write every field in natural Bengali (বাংলা).',
+    bilingual: 'Pair Bengali and English in every slide: Bengali title, English support line, bilingual bullets and notes.',
+    ar: 'Write every field in natural Arabic, right-to-left friendly.',
+  };
+  return known[language] ?? `Write every field in ${language}.`;
+}
+
+function themeInstruction(theme: ThemeId): string {
+  const notes: Record<ThemeId, string> = {
+    editorial: 'Editorial, restrained, confident. Short clauses and precise nouns.',
+    classroom: 'Clear and teachable. Explain the idea simply and concretely.',
+    vivid: 'Energetic and memorable. Use crisp, active language.',
+    minimal: 'Minimal, quiet, high-signal. Remove filler.',
+  };
+  return notes[theme];
+}
+
+function errorFromStatus(status: number, detail: string): AiGenerationError {
+  if (status === 401 || status === 403) {
+    return new AiGenerationError('invalid_key', `Your API key was rejected. ${detail}`.trim());
+  }
+  if (status === 429) {
+    return new AiGenerationError('rate_limited', `The provider is rate-limiting requests. ${detail}`.trim());
+  }
+  if (status >= 500) {
+    return new AiGenerationError('server', `The provider had a problem. ${detail}`.trim());
+  }
+  return new AiGenerationError('request_failed', `The generation request failed. ${detail}`.trim());
+}
+
+function supportsVision(credentials: AiCredentials): boolean {
+  if (credentials.provider === 'gemini') return true;
+  if (credentials.provider === 'openrouter') return PROVIDERS.openrouter.vision !== 'no';
+  return false;
+}
+
+async function callModel(
+  credentials: AiCredentials,
+  prompt: string,
+  images: StudioImage[],
+  reference?: ReferenceImage,
+): Promise<string> {
+  const chosenImages = images.slice(0, MAX_IMAGES);
+  const vision = supportsVision(credentials);
+  const extras = chosenImages.length > 0 ? `\n\nAttached images:\n${imageCatalog(chosenImages)}` : '';
+
+  if (credentials.provider === 'gemini') {
+    const parts: JsonPart[] = [{ text: `${prompt}${extras}` }];
+    if (vision && reference) {
+      const image = dataUrlParts(reference.dataUrl);
+      parts.push({ inline_data: { mime_type: image.mimeType, data: image.data } });
+    }
+    if (vision) {
+      chosenImages.forEach((item) => {
+        const image = dataUrlParts(item.dataUrl);
+        parts.push({ inline_data: { mime_type: image.mimeType, data: image.data } });
+      });
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(credentials.model)}:generateContent?key=${encodeURIComponent(credentials.key)}`;
+    const buildBody = (jsonMode: boolean) => ({
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        temperature: 0.65,
+        maxOutputTokens: 8192,
+        ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
+      },
+    });
+    let response = await postJson<GeminiResponse>(endpoint, {}, buildBody(true));
+    if (response.status === 400) {
+      response = await postJson<GeminiResponse>(endpoint, {}, buildBody(false));
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw errorFromStatus(response.status, asText(response.data?.error?.message));
+    }
+    const text = response.data?.candidates?.[0]?.content?.parts
+      ?.map((part) => asText(part.text))
+      .filter(Boolean)
+      .join('\n');
+    if (!text) throw new AiGenerationError('empty_response', 'The provider returned no content.');
+    return text;
+  }
+
+  const system = {
+    role: 'system',
+    content:
+      'You are a meticulous presentation writer. Return only valid JSON. Never include markdown fences, commentary, or prose outside the JSON object.',
+  };
+  const userContent: string | ChatPart[] =
+    vision && (chosenImages.length > 0 || reference)
+      ? [
+          { type: 'text', text: `${prompt}${extras}` },
+          ...(reference ? [{ type: 'image_url' as const, image_url: { url: reference.dataUrl } }] : []),
+          ...chosenImages.map((item) => ({
+            type: 'image_url' as const,
+            image_url: { url: item.dataUrl },
+          })),
+        ]
+      : `${prompt}${extras}`;
+
+  const isOpenRouter = credentials.provider === 'openrouter';
+  const url = isOpenRouter
+    ? 'https://openrouter.ai/api/v1/chat/completions'
+    : 'https://api.deepseek.com/chat/completions';
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${credentials.key}`,
+  };
+  if (isOpenRouter) {
+    headers['HTTP-Referer'] = 'https://jhsoft.app/slidecraft';
+    headers['X-Title'] = 'JH SlideCraft';
+  }
+
+  const buildBody = (includeResponseFormat: boolean) => ({
+    model: credentials.model,
+    messages: [system, { role: 'user', content: userContent }],
+    temperature: 0.65,
+    max_tokens: 8192,
+    ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
+  });
+
+  let response = await postJson<ChatResponse>(url, headers, buildBody(true));
+  if (response.status === 400 && isOpenRouter) {
+    response = await postJson<ChatResponse>(url, headers, buildBody(false));
+  }
+  if (response.status < 200 || response.status >= 300) {
+    const detail = asText(response.data?.error?.message ?? response.data?.message);
+    throw errorFromStatus(response.status, detail);
+  }
+  const text = asText(response.data?.choices?.[0]?.message?.content);
+  if (!text) throw new AiGenerationError('empty_response', 'The provider returned no content.');
+  return text;
+}
+
+function parseJson<T>(raw: string): T {
+  const cleaned = raw
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  const start = cleaned.search(/[{[]/);
+  const lastObject = cleaned.lastIndexOf('}');
+  const lastArray = cleaned.lastIndexOf(']');
+  const end = Math.max(lastObject, lastArray);
+  if (start < 0 || end <= start) {
+    throw new AiGenerationError('invalid_json', 'The provider returned an invalid JSON response.');
+  }
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  } catch {
+    throw new AiGenerationError('invalid_json', 'The provider returned an invalid JSON response.');
+  }
+}
+
+async function jsonPass<T>(
+  credentials: AiCredentials,
+  prompt: string,
+  images: StudioImage[],
+  reference: ReferenceImage | undefined,
+  expectedShape: string,
+): Promise<T> {
+  const first = await callModel(credentials, prompt, images, reference);
+  try {
+    return parseJson<T>(first);
+  } catch {
+    const repair = `${prompt}\n\nYour previous response was not valid JSON. Return only a valid JSON object with this shape: ${expectedShape}. Previous response:\n${first.slice(0, 4000)}`;
+    const second = await callModel(credentials, repair, images, reference);
+    try {
+      return parseJson<T>(second);
+    } catch {
+      throw new AiGenerationError('invalid_json', 'The provider could not return valid JSON after a retry.');
+    }
+  }
+}
+
+function normalizeOutline(payload: OutlinePayload, count: number): { title: string; raw: RawSlide[] } {
+  const incoming = Array.isArray(payload.slides) ? payload.slides : [];
+  const raw: RawSlide[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const item = incoming[index];
+    raw.push({
+      title: asText(item?.title, `Slide ${index + 1}`),
+      type: index === 0 ? 'title' : layoutFrom(item?.type),
+      bullets: [],
+      notes: '',
+      imageTags: [],
+      imageIndex: null,
+    });
+  }
+  return { title: asText(payload.title, 'Untitled deck'), raw };
+}
+
+function mergeContent(raw: RawSlide[], payload: ContentPayload, images: StudioImage[]): void {
+  const incoming = Array.isArray(payload.slides) ? payload.slides : [];
+  raw.forEach((slide, index) => {
+    const item = incoming[index];
+    slide.title = asText(item?.title, slide.title);
+    slide.bullets = asLines(item?.bullets, 5);
+    slide.notes = asText(item?.notes, `Present ${slide.title}.`);
+    slide.imageTags = asLines(item?.imageTags, 3).map((tag) => tag.toLowerCase());
+    if (slide.imageTags.length > 0) {
+      const found = images.findIndex((image) =>
+        image.tags.some((tag) => slide.imageTags.some((wanted) => tag.toLowerCase().includes(wanted))),
+      );
+      if (found >= 0) slide.imageIndex = found;
+    }
+  });
+}
+
+function mergePolish(raw: RawSlide[], payload: PolishPayload): void {
+  const incoming = Array.isArray(payload.slides) ? payload.slides : [];
+  raw.forEach((slide, index) => {
+    const item = incoming[index];
+    if (!item) return;
+    slide.title = asText(item.title, slide.title);
+    const bullets = asLines(item.bullets, 5);
+    if (bullets.length > 0) slide.bullets = bullets;
+    slide.notes = asText(item.notes, slide.notes);
+    slide.type = layoutFrom(item.layout ?? slide.type);
+    if (typeof item.imageIndex === 'number' && Number.isFinite(item.imageIndex)) {
+      slide.imageIndex = Math.max(0, Math.floor(item.imageIndex));
+    } else if (item.imageIndex === null) {
+      slide.imageIndex = null;
+    }
+  });
+}
+
+function toDeck(
+  title: string,
+  raw: RawSlide[],
+  input: GenerationInput,
+  outlineTypes: SlideLayout[],
+  images: StudioImage[],
+): GeneratedDeck {
+  return {
+    title,
+    language: input.language,
+    theme: input.theme,
+    slides: raw.map((slide, index) => ({
+      id: index + 1,
+      title: slide.title,
+      bullets: slide.bullets.length ? slide.bullets : ['Add the key point for this slide.'],
+      notes: slide.notes,
+      layout: index === 0 ? 'title' : outlineTypes[index] ?? slide.type,
+      image: slide.imageIndex !== null ? images[slide.imageIndex] : undefined,
+    })),
+  };
+}
+
+export async function generateDeck(
+  input: GenerationInput,
+  credentials: AiCredentials,
+  onProgress: (update: ProgressUpdate) => void,
+): Promise<GeneratedDeck> {
+  const count = Math.min(30, Math.max(5, input.slideCount));
+  const source = chunkText(sourceText(input), MAX_SOURCE_CHARS)[0] ?? '';
+  const images = input.images.slice(0, MAX_IMAGES);
+  if (!source) throw new AiGenerationError('no_source', 'Add a topic or some source content first.');
+
+  const shared = [
+    languageInstruction(input.language),
+    themeInstruction(input.theme),
+    `Deck length: exactly ${count} slides.`,
+    `Image catalog:\n${imageCatalog(images)}`,
+    input.referenceImage
+      ? 'A reference style image is attached. Match its visual tone when choosing slide types and emphasis.'
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  onProgress({ step: 'outline', percent: 12, currentText: 'Planning the outline…' });
+  const outlinePayload = await jsonPass<OutlinePayload>(
+    credentials,
+    `Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "title"|"section"|"content"|"conclusion"}]}. ${shared}\n\nSource:\n${source}`,
+    images,
+    input.referenceImage,
+    '{"title":string,"slides":[{"title":string,"type":"title|section|content|conclusion"}]}',
+  );
+  const outline = normalizeOutline(outlinePayload, count);
+  onProgress({ step: 'outline', percent: 34, currentText: `${count} slides planned` });
+
+  onProgress({ step: 'content', percent: 40, currentText: 'Writing slide content…' });
+  const contentPayload = await jsonPass<ContentPayload>(
+    credentials,
+    `Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[]}]}. Use 3 short bullets per slide and 1-2 speaker-note sentences. imageTags must reference tags from the image catalog, or be empty. ${shared}\n\nOutline:\n${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, type: slide.type })))}\n\nSource:\n${source}`,
+    images,
+    input.referenceImage,
+    '{"slides":[{"title":string,"bullets":string[],"notes":string,"imageTags":string[]}]}',
+  );
+  mergeContent(outline.raw, contentPayload, images);
+  onProgress({ step: 'content', percent: 68, currentText: 'Content ready' });
+
+  onProgress({ step: 'polish', percent: 74, currentText: 'Polishing the deck…' });
+  const polishPayload = await jsonPass<PolishPayload>(
+    credentials,
+    `Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "title"|"section"|"content"|"conclusion", "imageIndex": number|null}]}. Tighten wording, keep 3 bullets, and set imageIndex to a valid catalog index or null. ${shared}\n\nDraft:\n${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slide.bullets, notes: slide.notes })))}`,
+    images,
+    input.referenceImage,
+    '{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"title|section|content|conclusion","imageIndex":number|null}]}',
+  );
+  mergePolish(outline.raw, polishPayload);
+  outline.raw.forEach((slide) => {
+    if (slide.imageIndex !== null && slide.imageIndex >= images.length) slide.imageIndex = null;
+  });
+  onProgress({ step: 'polish', percent: 92, currentText: 'Deck polished' });
+
+  return toDeck(outline.title, outline.raw, input, outline.raw.map((slide) => slide.type), images);
+}
+
+export async function regenerateSlide(
+  deck: GeneratedDeck,
+  index: number,
+  input: GenerationInput,
+  credentials: AiCredentials,
+  onProgress?: (update: ProgressUpdate) => void,
+): Promise<GeneratedSlide> {
+  const current = deck.slides[index];
+  if (!current) throw new AiGenerationError('no_slide', 'That slide could not be found.');
+  onProgress?.({ step: 'content', percent: 45, currentText: `Recreating slide ${index + 1}…` });
+
+  const source = chunkText(sourceText(input), 8_000)[0] ?? '';
+  const payload = await jsonPass<PolishPayload>(
+    credentials,
+    `Recreate one presentation slide. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "title"|"section"|"content"|"conclusion", "imageIndex": number|null}]}. Keep the same slide number in mind: ${index + 1} of ${deck.slides.length}. ${languageInstruction(deck.language)} ${themeInstruction(deck.theme)}\n\nImage catalog:\n${imageCatalog(input.images)}\n\nCurrent slide:\n${JSON.stringify({ title: current.title, bullets: current.bullets, notes: current.notes })}\n\nSource:\n${source}`,
+    input.images.slice(0, MAX_IMAGES),
+    input.referenceImage,
+    '{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"title|section|content|conclusion","imageIndex":number|null}]}',
+  );
+  const item = payload.slides?.[0];
+  const bullets = asLines(item?.bullets, 5);
+  const raw: RawSlide = {
+    title: asText(item?.title, current.title),
+    type: layoutFrom(item?.layout ?? current.layout),
+    bullets: bullets.length ? bullets : current.bullets,
+    notes: asText(item?.notes, current.notes),
+    imageTags: [],
+    imageIndex: typeof item?.imageIndex === 'number' ? Math.floor(item.imageIndex) : null,
+  };
+  const image =
+    raw.imageIndex !== null && raw.imageIndex >= 0 ? input.images[raw.imageIndex] : undefined;
+  onProgress?.({ step: 'polish', percent: 90, currentText: 'Slide recreated' });
+
+  return {
+    id: current.id,
+    title: raw.title,
+    bullets: raw.bullets,
+    notes: raw.notes,
+    layout: raw.type,
+    image: image ?? current.image,
+  };
+}

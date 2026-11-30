@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AmbientBackdrop } from '@/components/layout/AmbientBackdrop';
 import { AppFooter } from '@/components/layout/AppFooter';
-import { AppHeader } from '@/components/layout/AppHeader';
+import { AppHeader, type AppView } from '@/components/layout/AppHeader';
 import { HomeWorkspace } from '@/components/home/HomeWorkspace';
 import { SplashScreen } from '@/components/splash/SplashScreen';
 import { DeveloperModal } from '@/features/developer/DeveloperModal';
+import { DeckStudio } from '@/features/studio/DeckStudio';
 import { SettingsModal } from '@/features/settings/SettingsModal';
 import type { SettingsTab } from '@/features/settings/settings-context';
 import { useSettings } from '@/features/settings/useSettings';
@@ -22,6 +23,7 @@ export default function App() {
   const [phase, setPhase] = useState<SplashPhase>(SKIP_SPLASH ? 'ready' : 'splash');
   const [minElapsed, setMinElapsed] = useState(SKIP_SPLASH);
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const [view, setView] = useState<AppView>('studio');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [developerReturnsToSettings, setDeveloperReturnsToSettings] = useState(false);
 
@@ -62,9 +64,20 @@ export default function App() {
         aria-hidden={phase === 'splash' || undefined}
         inert={phase === 'splash'}
       >
-        <AppHeader onOpenSettings={() => openSettings('ai')} />
+        <AppHeader
+          view={view}
+          onNavigate={setView}
+          onOpenSettings={() => openSettings('ai')}
+        />
         <div className="flex-1">
-          <HomeWorkspace onOpenSettings={() => openSettings('ai')} />
+          {view === 'studio' ? (
+            <DeckStudio onOpenSettings={() => openSettings('ai')} />
+          ) : (
+            <HomeWorkspace
+              onOpenSettings={() => openSettings('ai')}
+              onOpenStudio={() => setView('studio')}
+            />
+          )}
         </div>
         <AppFooter onOpenDeveloper={() => openDeveloper(false)} />
       </div>
@@ -77,6 +90,10 @@ export default function App() {
           onClose={() => setOverlay(null)}
           initialTab={settingsTab}
           onOpenDeveloper={() => openDeveloper(true)}
+          onKeySaved={() => {
+            setView('studio');
+            setOverlay(null);
+          }}
         />
       ) : null}
 

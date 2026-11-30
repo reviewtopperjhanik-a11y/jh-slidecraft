@@ -15,7 +15,7 @@ export function StatusPill({
   return (
     <span
       className={cn(
-        'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold tracking-[-0.005em] backdrop-blur-md',
+        'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold tracking-[-0.005em]',
         tone === 'neutral' && 'border-white/90 bg-white/65 text-ink-soft shadow-[0_1px_0_rgba(255,255,255,0.9)_inset]',
         tone === 'mint' && 'border-emerald-200/70 bg-emerald-50/75 text-emerald-800',
         tone === 'iris' && 'border-indigo-200/70 bg-indigo-50/75 text-indigo-800',

@@ -5,7 +5,13 @@ import { useByok } from '@/features/byok/useByok';
 import { useI18n } from '@/i18n/useI18n';
 import { DeckPreview } from './DeckPreview';
 
-export function Hero({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function Hero({
+  onOpenSettings,
+  onOpenStudio,
+}: {
+  onOpenSettings: () => void;
+  onOpenStudio: () => void;
+}) {
   const { t } = useI18n();
   const { meta, activeProvider } = useByok();
   const connected = Boolean(meta[activeProvider]);
@@ -36,12 +42,12 @@ export function Hero({ onOpenSettings }: { onOpenSettings: () => void }) {
           <div className="mt-7 flex flex-col gap-2.5 sm:mt-8 sm:flex-row sm:items-center">
             <Button
               size="lg"
-              onClick={onOpenSettings}
-              leadingIcon={<KeyRound className="size-4" />}
+              onClick={connected ? onOpenStudio : onOpenSettings}
+              leadingIcon={connected ? <Sparkles className="size-4" /> : <KeyRound className="size-4" />}
               trailingIcon={<ArrowUpRight className="size-4" />}
               className="w-full sm:w-auto"
             >
-              {connected ? t.home.engine.manage : t.home.engine.connect}
+              {connected ? t.home.engine.start : t.home.engine.connect}
             </Button>
             <a
               href="#why"

@@ -16,7 +16,7 @@ export function LanguageToggle({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'relative inline-flex h-11 items-center rounded-full border border-white/90 bg-white/60 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_6px_16px_-14px_rgba(15,23,42,0.45)] backdrop-blur-xl',
+        'relative inline-flex h-11 items-center rounded-full border border-slate-200 bg-slate-50 p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.05)]',
         className,
       )}
       role="group"

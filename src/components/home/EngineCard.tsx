@@ -7,7 +7,13 @@ import { useByok } from '@/features/byok/useByok';
 import { useI18n } from '@/i18n/useI18n';
 import { cn } from '@/lib/cn';
 
-export function EngineCard({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function EngineCard({
+  onOpenSettings,
+  onOpenStudio,
+}: {
+  onOpenSettings: () => void;
+  onOpenStudio: () => void;
+}) {
   const { t } = useI18n();
   const { activeProvider, meta, models } = useByok();
   const provider = PROVIDERS[activeProvider];
@@ -100,14 +106,21 @@ export function EngineCard({ onOpenSettings }: { onOpenSettings: () => void }) {
             </div>
           </div>
 
-          <Button
-            size="md"
-            onClick={onOpenSettings}
-            trailingIcon={<ArrowUpRight className="size-4" />}
-            className="w-full sm:w-auto sm:self-center"
-          >
-            {connected ? t.home.engine.manage : t.home.engine.setup}
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:self-center">
+            <Button
+              size="md"
+              onClick={connected ? onOpenStudio : onOpenSettings}
+              trailingIcon={<ArrowUpRight className="size-4" />}
+              className="w-full sm:w-auto"
+            >
+              {connected ? t.home.engine.start : t.home.engine.setup}
+            </Button>
+            {connected ? (
+              <Button variant="ghost" size="sm" onClick={onOpenSettings} className="w-full">
+                {t.home.engine.manage}
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         <div className="relative mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[10.5px] font-medium text-muted">

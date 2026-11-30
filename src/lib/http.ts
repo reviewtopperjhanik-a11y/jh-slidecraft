@@ -78,3 +78,56 @@ export async function getJson<T>(
     clearTimeout(timer);
   }
 }
+
+export async function postJson<T>(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs = 120_000,
+): Promise<JsonResponse<T>> {
+  const started = performance.now();
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const response = await CapacitorHttp.post({
+        url,
+        headers,
+        data: body as Record<string, unknown>,
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
+      });
+      return {
+        status: response.status,
+        data: parseBody<T>(response.data),
+        latencyMs: Math.round(performance.now() - started),
+      };
+    } catch {
+      throw new HttpRequestError('network', 'The native HTTP request failed.');
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    const text = await response.text();
+    return {
+      status: response.status,
+      data: parseBody<T>(text),
+      latencyMs: Math.round(performance.now() - started),
+    };
+  } catch (error) {
+    if ((error instanceof DOMException || error instanceof Error) && error.name === 'AbortError') {
+      throw new HttpRequestError('timeout', 'The request timed out.');
+    }
+    throw new HttpRequestError('network', 'The network request failed.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
