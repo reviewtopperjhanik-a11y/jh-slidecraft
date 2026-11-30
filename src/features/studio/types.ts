@@ -133,6 +133,12 @@ interface SlideElementBase {
   opacity?: number;
   /** Degrees, 0–360. */
   rotation?: number;
+  /** Mirrors the element across its vertical axis. */
+  flipH?: boolean;
+  /** Mirrors the element across its horizontal axis. */
+  flipV?: boolean;
+  /** Shadow spread in slide pixels. Only used when the element has `shadow`. */
+  shadowBlur?: number;
   /** Locked elements cannot be dragged on the canvas. */
   locked?: boolean;
 }
@@ -169,6 +175,8 @@ export interface ShapeSlideElement extends SlideElementBase {
   textSize: number;
   borderStyle?: BorderStyle;
   shadow?: boolean;
+  /** Corner radius in slide pixels — softens `rect` / `roundRect` corners. */
+  radius?: number;
 }
 
 export interface ImageSlideElement extends SlideElementBase {

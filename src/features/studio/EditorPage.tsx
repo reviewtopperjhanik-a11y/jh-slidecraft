@@ -1,16 +1,20 @@
 import {
   AlignCenter,
+  AlignCenterVertical,
   AlignLeft,
   AlignRight,
   ArrowDown,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Bold,
   ChevronDown,
   ChevronUp,
   ClipboardPaste,
   Copy,
+  Crosshair,
   Frame,
   Grid3x3,
   ImagePlus,
@@ -87,13 +91,13 @@ type Panel = 'add' | 'icons' | 'format' | 'background' | 'layout' | 'transition'
 /** Style properties copied by the Format Painter, per element type. */
 const STYLE_KEYS: Record<SlideElement['type'], string[]> = {
   text: ['fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'align', 'color', 'lineHeight', 'listStyle', 'valign', 'padding', 'letterSpacing', 'backgroundColor'],
-  shape: ['fill', 'stroke', 'strokeWidth', 'textColor', 'textSize', 'borderStyle', 'shadow'],
+  shape: ['fill', 'stroke', 'strokeWidth', 'textColor', 'textSize', 'borderStyle', 'shadow', 'radius'],
   image: ['objectFit', 'borderRadius', 'borderStyle', 'stroke', 'strokeWidth', 'shadow'],
   icon: ['color', 'strokeWidth', 'shadow'],
   table: ['fontSize', 'borderColor', 'headerRow'],
   chart: ['colors'],
 };
-const BASE_STYLE_KEYS = ['opacity', 'rotation', 'locked'];
+const BASE_STYLE_KEYS = ['opacity', 'rotation', 'flipH', 'flipV', 'shadowBlur', 'locked'];
 
 export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }: EditorPageProps) {
   const { t } = useI18n();
@@ -229,6 +233,18 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
     updateElement(ensureWithinSlide({ ...selected, x, y }));
   }
 
+  /** One-tap "dead centre of the slide" — the most used alignment in a deck. */
+  function centerOnSlide() {
+    if (!selected) return;
+    updateElement(
+      ensureWithinSlide({
+        ...selected,
+        x: (SLIDE_WIDTH - selected.w) / 2,
+        y: (SLIDE_HEIGHT - selected.h) / 2,
+      }),
+    );
+  }
+
   // --- Format painter ---------------------------------------------------
   function copyStyle() {
     if (!selected) return;
@@ -318,22 +334,70 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
   if (!slide) return null;
 
   // --- Property panel ---------------------------------------------------
+  const hasShadow = Boolean(selected && 'shadow' in selected && selected.shadow);
+
   const commonStyleFields = (
     <>
-      <RangeField
-        label={`${t.studio.editor.opacity} · ${selected ? Math.round(selected.opacity ?? 100) : 100}%`}
-        min={0}
-        max={100}
-        value={selected?.opacity ?? 100}
-        onChange={(value) => selected && updateElement({ ...selected, opacity: value })}
-      />
-      <RangeField
-        label={`${t.studio.editor.rotation} · ${selected?.rotation ?? 0}°`}
-        min={0}
-        max={360}
-        value={selected?.rotation ?? 0}
-        onChange={(value) => selected && updateElement({ ...selected, rotation: value })}
-      />
+      <div className="grid grid-cols-2 gap-2">
+        <RangeField
+          label={`${t.studio.editor.opacity} · ${selected ? Math.round(selected.opacity ?? 100) : 100}%`}
+          min={0}
+          max={100}
+          value={selected?.opacity ?? 100}
+          onChange={(value) => selected && updateElement({ ...selected, opacity: value })}
+        />
+        <RangeField
+          label={`${t.studio.editor.rotation} · ${selected?.rotation ?? 0}°`}
+          min={0}
+          max={360}
+          value={selected?.rotation ?? 0}
+          onChange={(value) => selected && updateElement({ ...selected, rotation: value })}
+        />
+      </div>
+
+      <div>
+        <p className="mb-1 text-[11px] font-semibold text-ink">{t.studio.editor.transform}</p>
+        <div className="flex flex-wrap gap-1">
+          <IconButton
+            label={t.studio.editor.flipH}
+            variant={selected?.flipH ? 'primary' : 'secondary'}
+            className="size-9"
+            disabled={!selected}
+            onClick={() => selected && updateElement({ ...selected, flipH: !selected.flipH })}
+          >
+            <ArrowLeftRight className="size-4" />
+          </IconButton>
+          <IconButton
+            label={t.studio.editor.flipV}
+            variant={selected?.flipV ? 'primary' : 'secondary'}
+            className="size-9"
+            disabled={!selected}
+            onClick={() => selected && updateElement({ ...selected, flipV: !selected.flipV })}
+          >
+            <ArrowUpDown className="size-4" />
+          </IconButton>
+          <IconButton
+            label={t.studio.editor.centerSlide}
+            className="size-9"
+            variant="secondary"
+            disabled={!selected}
+            onClick={centerOnSlide}
+          >
+            <Crosshair className="size-4" />
+          </IconButton>
+        </div>
+      </div>
+
+      {hasShadow ? (
+        <RangeField
+          label={`${t.studio.editor.shadowBlur} · ${selected?.shadowBlur ?? 24}`}
+          min={0}
+          max={64}
+          value={selected?.shadowBlur ?? 24}
+          onChange={(value) => selected && updateElement({ ...selected, shadowBlur: value })}
+        />
+      ) : null}
+
       <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
         <input
           type="checkbox"
@@ -471,6 +535,15 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
               { value: 'dotted', label: t.studio.editor.borderDotted },
             ]}
           />
+          {['rect', 'roundRect'].includes((selected as ShapeSlideElement).shape) ? (
+            <RangeField
+              label={`${t.studio.editor.borderRadius} · ${(selected as ShapeSlideElement).radius ?? 0}`}
+              min={0}
+              max={120}
+              value={(selected as ShapeSlideElement).radius ?? 0}
+              onChange={(value) => updateElement({ ...selected, radius: value } as ShapeSlideElement)}
+            />
+          ) : null}
           <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
             <input
               type="checkbox"
@@ -788,6 +861,8 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
           <IconButton label={t.studio.editor.alignLeft} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => align('left')}><AlignLeft className="size-3.5" /></IconButton>
           <IconButton label={t.studio.editor.alignCenter} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => align('center')}><AlignCenter className="size-3.5" /></IconButton>
           <IconButton label={t.studio.editor.alignRight} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => align('right')}><AlignRight className="size-3.5" /></IconButton>
+          <IconButton label={t.studio.editor.alignMiddle} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => align('middle')}><AlignCenterVertical className="size-3.5" /></IconButton>
+          <IconButton label={t.studio.editor.centerSlide} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={centerOnSlide}><Crosshair className="size-3.5" /></IconButton>
           <IconButton label={t.studio.editor.bringForward} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => changeZ(1)}><ChevronUp className="size-3.5" /></IconButton>
           <IconButton label={t.studio.editor.sendBackward} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => changeZ(-1)}><ChevronDown className="size-3.5" /></IconButton>
           <span className="mx-1 w-px shrink-0 bg-slate-200" />
@@ -830,29 +905,31 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
           </div>
         </div>
 
-        <aside className="w-full shrink-0 overflow-y-auto border-t border-slate-200 bg-white p-4 lg:w-80 lg:border-l lg:border-t-0">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[13px] font-semibold text-ink">{panelTitle}</h2>
+        <aside className="flex max-h-[75vh] w-full shrink-0 flex-col overflow-hidden border-t border-slate-200 bg-white lg:max-h-none lg:w-80 lg:border-l lg:border-t-0">
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4">
+            <h2 className="truncate text-[13px] font-semibold text-ink">{panelTitle}</h2>
             {panel ? (
               <IconButton label={t.common.close} variant="ghost" className="size-8" onClick={() => setPanel(null)}><X className="size-4" /></IconButton>
             ) : null}
           </div>
-          {panel === 'add'
-            ? addPanel
-            : panel === 'icons'
-              ? iconPanel
-              : panel === 'background'
-                ? backgroundPanel
-                : panel === 'layout'
-                  ? layoutPanel
-                  : panel === 'transition'
-                    ? transitionPanel
-                    : propertyPanel ?? (
-                        <div className="flex flex-col items-center gap-2 py-8 text-center text-muted">
-                          <Shapes className="size-7" />
-                          <p className="text-[12px]">{t.studio.editor.selectHint}</p>
-                        </div>
-                      )}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+            {panel === 'add'
+              ? addPanel
+              : panel === 'icons'
+                ? iconPanel
+                : panel === 'background'
+                  ? backgroundPanel
+                  : panel === 'layout'
+                    ? layoutPanel
+                    : panel === 'transition'
+                      ? transitionPanel
+                      : propertyPanel ?? (
+                          <div className="flex flex-col items-center gap-2 py-8 text-center text-muted">
+                            <Shapes className="size-7" />
+                            <p className="text-[12px]">{t.studio.editor.selectHint}</p>
+                          </div>
+                        )}
+          </div>
         </aside>
       </div>
 

@@ -2,10 +2,10 @@ import {
   ArrowDown,
   ArrowUp,
   Brain,
-  Camera,
   ChevronLeft,
   ChevronRight,
   Download,
+  Ellipsis,
   FileText,
   ImagePlus,
   Monitor,
@@ -19,11 +19,10 @@ import {
   StickyNote,
   Trash2,
   Users,
-  Mic,
   WandSparkles,
   Zap,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { Modal } from '@/components/ui/Modal';
@@ -53,8 +52,6 @@ export function DeckPreview({
   projectorMode,
   onToggleProjector,
   slideBusy,
-  onVoiceInput,
-  onPhotoNote,
   onStudentHandout,
   onPresent,
   onEditStudio,
@@ -83,8 +80,6 @@ export function DeckPreview({
   projectorMode: boolean;
   onToggleProjector: () => void;
   slideBusy: number | null;
-  onVoiceInput: () => void;
-  onPhotoNote: () => void;
   onStudentHandout: () => void;
   onPresent: () => void;
   onEditStudio: () => void;
@@ -99,6 +94,8 @@ export function DeckPreview({
   const safeIndex = Math.min(Math.max(0, activeIndex), deck.slides.length - 1);
   const current = deck.slides[safeIndex];
   const [groupSplitOpen, setGroupSplitOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const [presenters, setPresenters] = useState(3);
   const [assignments, setAssignments] = useState<GroupSplitAssignment[]>([]);
   const [whatsappNumbers, setWhatsappNumbers] = useState<string[]>([]);
@@ -117,6 +114,15 @@ export function DeckPreview({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [deck.slides.length, onSelect, safeIndex, onUndo, onRedo]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    function handleClick(event: MouseEvent) {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [moreOpen]);
 
   function generateAssignments() {
     const slideCount = deck.slides.length;
@@ -148,47 +154,66 @@ export function DeckPreview({
 
   return (
     <main className="app-content mx-auto w-full max-w-6xl space-y-4 px-4 pb-24 pt-6 sm:px-6 sm:pt-8">
+      {/* Row A — the four deck-level actions, kept in one compact bar. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="eyebrow">{t.studio.flow.step3}</p>
-          <h2 className="mt-1 text-[19px] font-semibold tracking-[-0.03em] text-ink">{deck.title}</h2>
-          <p className="mt-0.5 text-[11.5px] text-muted">{fileName ?? `${deck.slides.length} slides`}</p>
+          <h2 className="mt-1 truncate text-[19px] font-semibold tracking-[-0.03em] text-ink">{deck.title}</h2>
+          <p className="mt-0.5 truncate text-[11.5px] text-muted">{fileName ?? `${deck.slides.length} slides`}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" onClick={onNewDeck}>{t.studio.preview.regenerate}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" leadingIcon={<WandSparkles className="size-3.5" />} onClick={onEditStudio}>{t.studio.preview.editStudio}</Button>
+          <Button variant="secondary" size="sm" leadingIcon={<Play className="size-3.5" />} onClick={onPresent}>{t.studio.preview.present}</Button>
+          <Button variant="secondary" size="sm" leadingIcon={<FileText className="size-3.5" />} onClick={onExport}>{t.studio.preview.export}</Button>
           <Button variant="secondary" size="sm" leadingIcon={<Share2 className="size-3.5" />} onClick={onShare}>{t.studio.preview.share}</Button>
-          <Button size="sm" leadingIcon={<FileText className="size-3.5" />} onClick={onExport}>{t.studio.preview.export}</Button>
-          <Button variant="secondary" size="sm" leadingIcon={<ImagePlus className="size-3.5" />} onClick={onExportPng}>{t.studio.preview.safePng}</Button>
-          <Button variant="secondary" size="sm" leadingIcon={<Share2 className="size-3.5" />} onClick={onSharePng}>{t.studio.preview.exportZip}</Button>
+          <div className="relative" ref={moreRef}>
+            <IconButton
+              label={t.studio.preview.more}
+              variant={moreOpen ? 'primary' : 'secondary'}
+              className="size-8"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <Ellipsis className="size-4" />
+            </IconButton>
+            {moreOpen ? (
+              <div className="absolute right-0 top-full z-30 mt-1 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1 shadow-lg">
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[12.5px] font-semibold text-ink hover:bg-slate-50" onClick={() => { setMoreOpen(false); onExportPng(); }}>
+                  <ImagePlus className="size-3.5 text-muted" />
+                  {t.studio.preview.safePng}
+                </button>
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[12.5px] font-semibold text-ink hover:bg-slate-50" onClick={() => { setMoreOpen(false); onSharePng(); }}>
+                  <Share2 className="size-3.5 text-muted" />
+                  {t.studio.preview.exportZip}
+                </button>
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[12.5px] font-semibold text-ink hover:bg-slate-50" onClick={() => { setMoreOpen(false); onNewDeck(); }}>
+                  <RefreshCw className="size-3.5 text-muted" />
+                  {t.studio.preview.regenerate}
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-iris/30 bg-iris/10 px-3 py-1.5">
-          <Brain className="size-3.5 text-iris" />
+      {/* Row B — quick deck tools, grouped in one slim strip. */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-iris/30 bg-iris/10 px-2.5 py-1">
+          <Brain className="size-3.5 text-iris" aria-hidden="true" />
           <span className="text-[11px] font-bold text-iris">{t.studio.preview.humanTouchScore} {humanTouchScore}%</span>
-          <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onAutoPolish}>
-            <Zap className="size-3.5" />
-            {t.studio.preview.autoPolish}
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant={projectorMode ? 'primary' : 'secondary'} size="sm" leadingIcon={<Monitor className="size-3.5" />} onClick={onToggleProjector}>
-            {t.studio.preview.projectorCheck}
-          </Button>
-          <Button variant="secondary" size="sm" leadingIcon={<Users className="size-3.5" />} onClick={() => setGroupSplitOpen(true)}>
-            {t.studio.preview.groupSplit}
-          </Button>
-          <Button variant="secondary" size="sm" leadingIcon={<Pencil className="size-3.5" />} onClick={() => onEdit(safeIndex)}>
-            {t.studio.preview.edit}
-          </Button>
-          <Button size="sm" leadingIcon={<Play className="size-3.5" />} onClick={onPresent}>
-            {t.studio.preview.present}
-          </Button>
-          <Button variant="secondary" size="sm" leadingIcon={<WandSparkles className="size-3.5" />} onClick={onEditStudio}>
-            {t.studio.preview.editStudio}
-          </Button>
-        </div>
+        </span>
+        <Button variant="ghost" size="sm" className="h-8 px-2" leadingIcon={<Zap className="size-3.5" />} onClick={onAutoPolish}>
+          {t.studio.preview.autoPolish}
+        </Button>
+        <span className="hidden h-5 w-px bg-slate-200 sm:block" aria-hidden="true" />
+        <Button variant={projectorMode ? 'primary' : 'secondary'} size="sm" className="h-8" leadingIcon={<Monitor className="size-3.5" />} onClick={onToggleProjector}>
+          {t.studio.preview.projectorCheck}
+        </Button>
+        <Button variant="secondary" size="sm" className="h-8" leadingIcon={<Users className="size-3.5" />} onClick={() => setGroupSplitOpen(true)}>
+          {t.studio.preview.groupSplit}
+        </Button>
+        <Button variant="secondary" size="sm" className="h-8" leadingIcon={<Download className="size-3.5" />} onClick={onStudentHandout}>
+          {t.studio.preview.handout}
+        </Button>
       </div>
 
       <div className="overflow-hidden rounded-[24px] border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -216,22 +241,35 @@ export function DeckPreview({
             </div>
           </div>
 
-          <div className="mb-3 flex flex-wrap gap-2">
+          {/* Row C — per-slide controls, one tidy row under the notes. */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button variant="secondary" size="sm" leadingIcon={<RefreshCw className="size-3.5" />} loading={slideBusy === safeIndex} loadingLabel={t.studio.preview.recreating} onClick={() => onRecreate(safeIndex)}>
               {t.studio.preview.recreate}
             </Button>
-            <Button variant="secondary" size="sm" leadingIcon={<ArrowUp className="size-3.5" />} disabled={safeIndex === 0} onClick={() => onMoveUp(safeIndex)}>{t.studio.preview.moveUp}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<ArrowDown className="size-3.5" />} disabled={safeIndex === deck.slides.length - 1} onClick={() => onMoveDown(safeIndex)}>{t.studio.preview.moveDown}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<Plus className="size-3.5" />} onClick={() => onAddSlide(safeIndex)}>{t.studio.preview.addSlide}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<Trash2 className="size-3.5" />} disabled={deck.slides.length <= 1} onClick={() => onDeleteSlide(safeIndex)}>{t.studio.preview.deleteSlide}</Button>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" leadingIcon={<RotateCcw className="size-3.5" />} disabled={!canUndo} onClick={onUndo}>{t.studio.preview.undo}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<RotateCcw className="size-3.5" />} disabled={!canRedo} onClick={onRedo}>{t.studio.preview.redo}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<Mic className="size-3.5" />} onClick={onVoiceInput}>{t.studio.preview.voiceInput}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<Camera className="size-3.5" />} onClick={onPhotoNote}>{t.studio.preview.photoNote}</Button>
-            <Button variant="secondary" size="sm" leadingIcon={<Download className="size-3.5" />} onClick={onStudentHandout}>{t.studio.preview.studentHandout}</Button>
+            <Button variant="secondary" size="sm" leadingIcon={<Plus className="size-3.5" />} onClick={() => onAddSlide(safeIndex)}>
+              {t.studio.preview.addSlide}
+            </Button>
+            <Button variant="secondary" size="sm" leadingIcon={<Trash2 className="size-3.5" />} disabled={deck.slides.length <= 1} onClick={() => onDeleteSlide(safeIndex)}>
+              {t.studio.preview.deleteSlide}
+            </Button>
+            <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
+            <IconButton label={t.studio.preview.moveUp} variant="secondary" className="size-8" disabled={safeIndex === 0} onClick={() => onMoveUp(safeIndex)}>
+              <ArrowUp className="size-4" />
+            </IconButton>
+            <IconButton label={t.studio.preview.moveDown} variant="secondary" className="size-8" disabled={safeIndex === deck.slides.length - 1} onClick={() => onMoveDown(safeIndex)}>
+              <ArrowDown className="size-4" />
+            </IconButton>
+            <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
+            <IconButton label={t.studio.preview.undo} variant="secondary" className="size-8" disabled={!canUndo} onClick={onUndo}>
+              <RotateCcw className="size-4" />
+            </IconButton>
+            <IconButton label={t.studio.preview.redo} variant="secondary" className="size-8" disabled={!canRedo} onClick={onRedo}>
+              <RotateCcw className="size-4" />
+            </IconButton>
+            <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
+            <IconButton label={t.studio.preview.edit} variant="secondary" className="size-8" onClick={() => onEdit(safeIndex)}>
+              <Pencil className="size-4" />
+            </IconButton>
           </div>
         </div>
       </div>

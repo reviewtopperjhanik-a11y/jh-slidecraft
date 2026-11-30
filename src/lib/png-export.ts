@@ -170,10 +170,12 @@ function drawText(ctx: Ctx, element: TextSlideElement): void {
 
 async function drawShape(ctx: Ctx, element: ShapeSlideElement): Promise<void> {
   const isLine = element.shape === 'line';
+  const radius =
+    element.shape === 'rect' || element.shape === 'roundRect' ? Math.max(0, element.radius ?? 0) : 0;
   if (element.shadow && !isLine) {
     ctx.save();
     ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
-    ctx.shadowBlur = 24;
+    ctx.shadowBlur = Math.max(0, element.shadowBlur ?? 24);
     ctx.shadowOffsetY = 8;
     paintShape(ctx, {
       kind: element.shape,
@@ -182,6 +184,7 @@ async function drawShape(ctx: Ctx, element: ShapeSlideElement): Promise<void> {
       w: element.w,
       h: element.h,
       fill: color(element.fill),
+      radius,
     });
     ctx.restore();
   }
@@ -196,6 +199,7 @@ async function drawShape(ctx: Ctx, element: ShapeSlideElement): Promise<void> {
     stroke: color(element.stroke),
     strokeWidth: isLine ? Math.max(1, element.strokeWidth || 1) : element.strokeWidth,
     dash: element.borderStyle,
+    radius,
   });
 
   if (element.text && !isLine) {
@@ -218,7 +222,7 @@ async function drawImage(ctx: Ctx, element: ImageSlideElement): Promise<void> {
   ctx.save();
   if (element.shadow) {
     ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
-    ctx.shadowBlur = 24;
+    ctx.shadowBlur = Math.max(0, element.shadowBlur ?? 24);
     ctx.shadowOffsetY = 8;
   }
   roundRect(ctx, element.x, element.y, element.w, element.h, Math.max(0, element.borderRadius));
@@ -267,7 +271,14 @@ async function drawIcon(ctx: Ctx, element: IconSlideElement): Promise<void> {
   const scale = Math.min(element.w / 512, element.h / 512);
   const drawW = 512 * scale;
   const drawH = 512 * scale;
+  ctx.save();
+  if (element.shadow) {
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+    ctx.shadowBlur = Math.max(0, element.shadowBlur ?? 24);
+    ctx.shadowOffsetY = 8;
+  }
   ctx.drawImage(image, element.x + (element.w - drawW) / 2, element.y + (element.h - drawH) / 2, drawW, drawH);
+  ctx.restore();
 }
 
 function drawTable(ctx: Ctx, element: TableSlideElement, deck: GeneratedDeck): void {
@@ -396,11 +407,14 @@ export async function renderSlideCanvas(
     const opacity = elementOpacity(element) / 100;
     ctx.save();
     ctx.globalAlpha *= opacity;
-    if (element.rotation) {
+    const flipX = element.flipH ? -1 : 1;
+    const flipY = element.flipV ? -1 : 1;
+    if (element.rotation || flipX < 0 || flipY < 0) {
       const cx = element.x + element.w / 2;
       const cy = element.y + element.h / 2;
       ctx.translate(cx, cy);
-      ctx.rotate((element.rotation * Math.PI) / 180);
+      if (element.rotation) ctx.rotate((element.rotation * Math.PI) / 180);
+      if (flipX !== 1 || flipY !== 1) ctx.scale(flipX, flipY);
       ctx.translate(-cx, -cy);
     }
     switch (element.type) {

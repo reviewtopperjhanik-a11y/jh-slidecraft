@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { SelectField } from '@/components/ui/SelectField';
@@ -79,7 +79,6 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [slideshow, setSlideshow] = useState<{ open: boolean; index: number }>({ open: false, index: 0 });
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<GeneratedSlide | null>(null);
-  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const connected = Boolean(meta[activeProvider]);
   const provider = PROVIDERS[activeProvider];
@@ -479,8 +478,6 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
           projectorMode={projectorMode}
           onToggleProjector={() => setProjectorMode((current) => !current)}
           slideBusy={generation.slideBusy}
-          onVoiceInput={() => void handleVoiceInput()}
-          onPhotoNote={() => photoInputRef.current?.click()}
           onStudentHandout={() => void handleStudentHandout()}
           onPresent={() => setSlideshow({ open: true, index: activeIndex })}
           onEditStudio={() => setPage('editor')}
@@ -513,17 +510,6 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
           }}
         />
       ) : null}
-
-      <input
-        ref={photoInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(event) => {
-          void handlePhotoFile(event.target.files?.[0]);
-          event.target.value = '';
-        }}
-      />
 
       <Modal
         open={editIndex !== null && editDraft !== null}

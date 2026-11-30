@@ -195,6 +195,31 @@ export interface PaintShapeOptions {
   stroke?: string;
   strokeWidth?: number;
   dash?: 'solid' | 'dashed' | 'dotted';
+  /** Corner radius in slide pixels for `rect` / `roundRect`. */
+  radius?: number;
+}
+
+/**
+ * Rounded rectangle authored in the 0–100 box. The radius is converted per
+ * axis so the corner keeps an even screen-pixel radius after the box is
+ * stretched to the element's real width and height.
+ */
+function roundedRectPath(radiusX: number, radiusY: number): string {
+  const rx = Math.min(50, Math.max(0, radiusX));
+  const ry = Math.min(50, Math.max(0, radiusY));
+  if (rx <= 0 || ry <= 0) return 'M0 0H100V100H0Z';
+  return [
+    `M${rx} 0`,
+    `H${100 - rx}`,
+    `Q100 0 100 ${ry}`,
+    `V${100 - ry}`,
+    `Q100 100 ${100 - rx} 100`,
+    `H${rx}`,
+    `Q0 100 0 ${100 - ry}`,
+    `V${ry}`,
+    `Q0 0 ${rx} 0`,
+    'Z',
+  ].join(' ');
 }
 
 function dashPattern(dash: PaintShapeOptions['dash']): number[] | undefined {
@@ -216,7 +241,13 @@ export function paintShape(ctx: CanvasRenderingContext2D, options: PaintShapeOpt
   if (w <= 0 || h <= 0) return;
 
   const fillRule = shapeFillRule(kind);
-  const source = new Path2D(shapePath(resolveShapeKind(kind)));
+  const resolved = resolveShapeKind(kind);
+  const customRadius = options.radius ?? 0;
+  const source = new Path2D(
+    customRadius > 0 && (resolved === 'rect' || resolved === 'roundRect')
+      ? roundedRectPath((customRadius * 100) / w, (customRadius * 100) / h)
+      : shapePath(resolved),
+  );
   const canMatrix = typeof DOMMatrix !== 'undefined' && typeof source.addPath === 'function';
 
   ctx.save();

@@ -25,11 +25,14 @@ type Palette = {
   accent: string;
   accentSoft: string;
   font: string;
+  /** Bengali / bilingual decks need wider glyph advances when measuring. */
+  wide: boolean;
 };
 
 function palette(deck: GeneratedDeck): Palette {
   const theme = DECK_THEMES[deck.theme] ?? DECK_THEMES.editorial;
   const withHash = (value: string) => (value.startsWith('#') ? value : `#${value}`);
+  const wide = deck.language === 'bn' || deck.language === 'bilingual';
   return {
     background: withHash(theme.background),
     surface: withHash(theme.surface),
@@ -37,25 +40,47 @@ function palette(deck: GeneratedDeck): Palette {
     muted: withHash(theme.muted),
     accent: withHash(theme.accent),
     accentSoft: withHash(theme.accentSoft),
-    font: deck.language === 'bn' || deck.language === 'bilingual'
+    font: wide
       ? '"Noto Sans Bengali Variable", "Nirmala UI", Vrinda, sans-serif'
       : `${theme.font}, sans-serif`,
+    wide,
   };
 }
 
-function autoFontSize(text: string, base: number, boxW: number, boxH: number): number {
-  let size = base;
-  while (size > 12) {
-    const charsPerLine = Math.max(10, Math.floor(boxW / (size * 0.52)));
+/** Average glyph advance as a fraction of the font size. */
+const LATIN_ADVANCE = 0.52;
+/** Bengali matra/kar clusters and mixed BN+EN runs are measurably wider. */
+const BENGALI_ADVANCE = 0.62;
+/** Text never shrinks below this — past it the layout should change instead. */
+const MIN_FONT_SIZE = 10;
+
+/**
+ * Dynamic font shrinking. Measures how many wrapped lines the text needs at a
+ * given size and steps down (1px at a time) until the block fits the box.
+ * Bengali and bilingual decks use a wider per-glyph advance so a BN sentence
+ * inside a pyramid tier or chevron step shrinks before it can overflow.
+ */
+function autoFontSize(
+  text: string,
+  base: number,
+  boxW: number,
+  boxH: number,
+  p?: Palette,
+  lineHeight = 1.38,
+): number {
+  const advance = p?.wide ? BENGALI_ADVANCE : LATIN_ADVANCE;
+  let size = Math.max(MIN_FONT_SIZE, Math.round(base));
+  while (size > MIN_FONT_SIZE) {
+    const charsPerLine = Math.max(6, Math.floor(boxW / (size * advance)));
     const explicitLines = text.split('\n').length;
     const wrappedLines = text
       .split('\n')
       .reduce((total, line) => total + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
     const lines = Math.max(explicitLines, wrappedLines);
-    if (lines * size * 1.38 <= boxH) break;
-    size -= 2;
+    if (lines * size * lineHeight <= boxH) break;
+    size -= 1;
   }
-  return size;
+  return Math.max(MIN_FONT_SIZE, size);
 }
 
 function text(
@@ -67,7 +92,8 @@ function text(
   p: Palette,
   overrides: Partial<TextSlideElement> = {},
 ): TextSlideElement {
-  const size = overrides.fontSize ?? autoFontSize(value, 28, w, h);
+  const lineHeight = overrides.lineHeight ?? 1.3;
+  const size = overrides.fontSize ?? autoFontSize(value, 28, w, h, p, lineHeight);
   return {
     id: newSlideElementId(),
     type: 'text',
@@ -83,7 +109,7 @@ function text(
     underline: false,
     align: 'left' as TextAlign,
     color: p.text,
-    lineHeight: 1.3,
+    lineHeight,
     ...overrides,
     fontSize: size,
   };
@@ -148,6 +174,14 @@ function icon(iconId: string, x: number, y: number, size: number, p: Palette): I
 }
 
 function table(rows: string[][], x: number, y: number, w: number, h: number, p: Palette): TableSlideElement {
+  // Shrink the cell font with the longest entry so a wide table never spills
+  // past its column; Bengali cells are measured with the wider advance.
+  const longest = rows.reduce((max, row) => Math.max(max, ...row.map((cell) => cell.length)), 0);
+  const columns = Math.max(1, ...rows.map((row) => row.length));
+  const advance = p.wide ? BENGALI_ADVANCE : LATIN_ADVANCE;
+  const perCellW = w / columns;
+  const fitted = Math.floor(perCellW / Math.max(1, longest) / advance);
+  const rowBudget = Math.floor((h / Math.max(1, rows.length)) / 1.5);
   return {
     id: newSlideElementId(),
     type: 'table',
@@ -158,7 +192,7 @@ function table(rows: string[][], x: number, y: number, w: number, h: number, p: 
     z: 0,
     rows: rows.map((row) => row.map(String)),
     headerRow: true,
-    fontSize: rows.length > 7 ? 17 : 21,
+    fontSize: clamp(Math.min(rows.length > 7 ? 17 : 21, fitted, rowBudget), 9, 28),
     borderColor: p.muted,
   };
 }
@@ -199,17 +233,18 @@ function bulletLines(slide: GeneratedSlide): string[] {
 }
 
 function buildTitleElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
+  const subtitle = slide.bullets[0] ?? '';
   return [
     shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
     text(slide.title, 92, 200, 1040, 230, p, {
-      fontSize: autoFontSize(slide.title, 62, 1040, 230),
+      fontSize: autoFontSize(slide.title, 62, 1040, 230, p, 1.1),
       bold: true,
       align: 'center',
       color: p.text,
       lineHeight: 1.1,
     }),
-    text(slide.bullets[0] ?? '', 160, 450, 960, 100, p, {
-      fontSize: 28,
+    text(subtitle, 160, 450, 960, 100, p, {
+      fontSize: autoFontSize(subtitle, 28, 960, 100, p, 1.3),
       align: 'center',
       color: p.muted,
     }),
@@ -222,16 +257,17 @@ function buildTitleElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
 }
 
 function buildSectionElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
+  const subtitle = slide.bullets[0] ?? '';
   return [
     shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
     text(slide.title, 110, 240, 1060, 220, p, {
-      fontSize: autoFontSize(slide.title, 58, 1060, 220),
+      fontSize: autoFontSize(slide.title, 58, 1060, 220, p, 1.1),
       bold: true,
       align: 'center',
       lineHeight: 1.1,
     }),
-    text(slide.bullets[0] ?? '', 160, 480, 960, 90, p, {
-      fontSize: 27,
+    text(subtitle, 160, 480, 960, 90, p, {
+      fontSize: autoFontSize(subtitle, 27, 960, 90, p, 1.3),
       align: 'center',
       color: p.muted,
     }),
@@ -263,7 +299,7 @@ function buildContentElements(slide: GeneratedSlide, p: Palette): SlideElement[]
       lineHeight: 1,
     }),
     text(slide.title, 68, 128, 1144, 120, p, {
-      fontSize: autoFontSize(slide.title, 46, 1144, 120),
+      fontSize: autoFontSize(slide.title, 46, 1144, 120, p, 1.12),
       bold: true,
       lineHeight: 1.12,
     }),
@@ -277,7 +313,7 @@ function buildContentElements(slide: GeneratedSlide, p: Palette): SlideElement[]
     const value = column.map((line) => `•  ${line}`).join('\n');
     elements.push(
       text(value, x, 276, width, 360, p, {
-        fontSize: autoFontSize(value, 29, width, 360),
+        fontSize: autoFontSize(value, 29, width, 360, p, 1.38),
         color: p.text,
         lineHeight: 1.38,
       }),
@@ -302,10 +338,13 @@ function buildArrowFlowElements(slide: GeneratedSlide, p: Palette): SlideElement
   const elements: SlideElement[] = [
     shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
     text(slide.title, 68, 100, 1144, 130, p, {
-      fontSize: autoFontSize(slide.title, 44, 1144, 130),
+      fontSize: autoFontSize(slide.title, 44, 1144, 130, p, 1.12),
       bold: true,
+      lineHeight: 1.12,
     }),
   ];
+  // The Design Skill allows at most 4 short steps; older decks may hold more,
+  // so the grid still adapts (2 rows of 4) rather than clipping them.
   const steps = bulletLines(slide).slice(0, 8);
   const rows = steps.length > 4 ? 2 : 1;
   const perRow = Math.ceil(steps.length / rows);
@@ -319,14 +358,17 @@ function buildArrowFlowElements(slide: GeneratedSlide, p: Palette): SlideElement
     const width = (1120 - gap * (countInRow - 1)) / countInRow;
     const x = 80 + inRow * (width + gap);
     const y = 280 + row * (availableHeight / rows + 16);
+    const labelW = Math.max(40, width - 58);
+    const labelH = stepHeight - 24;
     elements.push(
       shape('chevron', x, y, width, stepHeight, p, {
         fill: index % 2 === 0 ? p.accent : p.accentSoft,
         stroke: p.accent,
         textColor: index % 2 === 0 ? '#FFFFFF' : p.text,
       }),
-      text(step, x + 22, y + 12, Math.max(40, width - 58), stepHeight - 24, p, {
-        fontSize: autoFontSize(step, 22, width - 58, stepHeight - 24),
+      // Zero-overflow guard: the chevron label shrinks until it fits the step.
+      text(step, x + 22, y + 12, labelW, labelH, p, {
+        fontSize: autoFontSize(step, 22, labelW, labelH, p, 1.18),
         bold: true,
         align: 'center',
         color: index % 2 === 0 ? '#FFFFFF' : p.text,
@@ -341,8 +383,9 @@ function buildPyramidElements(slide: GeneratedSlide, p: Palette): SlideElement[]
   const elements: SlideElement[] = [
     shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
     text(slide.title, 68, 100, 1144, 130, p, {
-      fontSize: autoFontSize(slide.title, 44, 1144, 130),
+      fontSize: autoFontSize(slide.title, 44, 1144, 130, p, 1.12),
       bold: true,
+      lineHeight: 1.12,
     }),
   ];
   const tiers = bulletLines(slide).slice(0, 7);
@@ -351,14 +394,19 @@ function buildPyramidElements(slide: GeneratedSlide, p: Palette): SlideElement[]
     const width = 980 * (1 - index * (0.62 / Math.max(1, tiers.length)));
     const x = (SLIDE_WIDTH - width) / 2;
     const y = 250 + index * (tierHeight + 8);
+    // Inset by 40px per side: the trapezoid narrows towards the top, so the
+    // usable label width is the tier width minus both insets.
+    const labelW = Math.max(40, width - 80);
+    const labelH = tierHeight - 16;
     elements.push(
       shape('trapezoid', x, y, width, tierHeight, p, {
         fill: index % 2 === 0 ? p.accent : p.accentSoft,
         stroke: p.accent,
         textColor: index % 2 === 0 ? '#FFFFFF' : p.text,
       }),
-      text(tier, x + 40, y + 8, width - 80, tierHeight - 16, p, {
-        fontSize: autoFontSize(tier, 22, width - 80, tierHeight - 16),
+      // Zero-overflow guard: a bilingual tier shrinks rather than spilling out.
+      text(tier, x + 40, y + 8, labelW, labelH, p, {
+        fontSize: autoFontSize(tier, 22, labelW, labelH, p, 1.12),
         bold: true,
         align: 'center',
         color: index % 2 === 0 ? '#FFFFFF' : p.text,
@@ -376,8 +424,9 @@ function buildTableElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
   return [
     shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
     text(slide.title, 68, 80, 1144, 130, p, {
-      fontSize: autoFontSize(slide.title, 44, 1144, 130),
+      fontSize: autoFontSize(slide.title, 44, 1144, 130, p, 1.12),
       bold: true,
+      lineHeight: 1.12,
     }),
     table(rows, 68, 236, 1144, Math.min(410, 110 + rows.length * 52), p),
   ];
@@ -392,8 +441,9 @@ function buildChartElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
   return [
     shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
     text(slide.title, 68, 80, 1144, 130, p, {
-      fontSize: autoFontSize(slide.title, 44, 1144, 130),
+      fontSize: autoFontSize(slide.title, 44, 1144, 130, p, 1.12),
       bold: true,
+      lineHeight: 1.12,
     }),
     chart(data.labels, data.values, data.label, 96, 236, 1088, 400, p),
   ];
@@ -416,8 +466,9 @@ function buildCodeElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
       lineHeight: 1,
     }),
     text(slide.title, 68, 128, 1144, 110, p, {
-      fontSize: autoFontSize(slide.title, 42, 1144, 110),
+      fontSize: autoFontSize(slide.title, 42, 1144, 110, p, 1.12),
       bold: true,
+      lineHeight: 1.12,
     }),
     shape('roundRect', 68, 260, 1144, 388, p, {
       fill: '#1E1E1E',
@@ -426,7 +477,7 @@ function buildCodeElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
     }),
     text(code, 100, 286, 1080, 336, p, {
       fontFamily: '"JetBrains Mono", Consolas, monospace',
-      fontSize: autoFontSize(code, 22, 1080, 336),
+      fontSize: autoFontSize(code, 22, 1080, 336, p, 1.35),
       color: '#D4D4D4',
       lineHeight: 1.35,
     }),
@@ -446,16 +497,17 @@ function buildConclusionElements(slide: GeneratedSlide, p: Palette): SlideElemen
       strokeWidth: 2,
     }),
     text(slide.title, 310, 190, 660, 120, p, {
-      fontSize: autoFontSize(slide.title, 42, 660, 120),
+      fontSize: autoFontSize(slide.title, 42, 660, 120, p, 1.12),
       bold: true,
       align: 'center',
+      lineHeight: 1.12,
     }),
   ];
   const bullets = bulletLines(slide);
   const lines = bullets.length ? bullets.map((line) => `✓  ${line}`).join('\n') : 'Key takeaways go here.';
   elements.push(
     text(lines, 320, 330, 640, 220, p, {
-      fontSize: autoFontSize(lines, 26, 640, 220),
+      fontSize: autoFontSize(lines, 26, 640, 220, p, 1.4),
       lineHeight: 1.4,
     }),
   );
@@ -515,7 +567,7 @@ export function buildLayoutPresetElements(
 
   const heading = (fontSize = 46, y = 100, h = 120): TextSlideElement =>
     text(title, 68, y, 1144, h, p, {
-      fontSize: autoFontSize(title, fontSize, 1144, h),
+      fontSize: autoFontSize(title, fontSize, 1144, h, p, 1.12),
       bold: true,
       lineHeight: 1.12,
     });
@@ -530,11 +582,13 @@ export function buildLayoutPresetElements(
     case 'twoColumn': {
       const left = bullets.slice(0, Math.ceil(bullets.length / 2));
       const right = bullets.slice(Math.ceil(bullets.length / 2));
-      const render = (lines: string[], x: number): SlideElement =>
-        text(lines.map((line) => `•  ${line}`).join('\n') || 'Add a point', x, 280, 540, 340, p, {
-          fontSize: 27,
+      const render = (lines: string[], x: number): SlideElement => {
+        const value = lines.map((line) => `•  ${line}`).join('\n') || 'Add a point';
+        return text(value, x, 280, 540, 340, p, {
+          fontSize: autoFontSize(value, 27, 540, 340, p, 1.4),
           lineHeight: 1.4,
         });
+      };
       return withZ([
         shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
         heading(),
@@ -546,10 +600,12 @@ export function buildLayoutPresetElements(
 
     case 'comparison': {
       const half = Math.ceil(bullets.length / 2);
-      const column = (label: string, lines: string[], x: number): SlideElement[] => [
+      const column = (label: string, lines: string[], x: number): SlideElement[] => {
+        const value = lines.map((line) => `•  ${line}`).join('\n') || 'Add a point';
+        return [
         shape('roundRect', x, 250, 540, 56, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
         text(label, x + 16, 258, 508, 42, p, {
-          fontSize: 24,
+          fontSize: autoFontSize(label, 24, 508, 42, p, 1.2),
           bold: true,
           align: 'center',
           color: '#FFFFFF',
@@ -561,11 +617,12 @@ export function buildLayoutPresetElements(
           strokeWidth: 1,
           borderStyle: 'dashed',
         }),
-        text(lines.map((line) => `•  ${line}`).join('\n') || 'Add a point', x + 24, 344, 492, 252, p, {
-          fontSize: 24,
+        text(value, x + 24, 344, 492, 252, p, {
+          fontSize: autoFontSize(value, 24, 492, 252, p, 1.4),
           lineHeight: 1.4,
         }),
-      ];
+        ];
+      };
       return withZ([
         shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
         heading(44, 90, 110),
@@ -580,9 +637,10 @@ export function buildLayoutPresetElements(
       return withZ([
         shape('rect', 0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, p, { fill: p.background, stroke: p.background, strokeWidth: 0 }),
         text(title, 68, 70, 1144, 90, p, {
-          fontSize: autoFontSize(title, 42, 1144, 90),
+          fontSize: autoFontSize(title, 42, 1144, 90, p, 1.12),
           bold: true,
           align: 'center',
+          lineHeight: 1.12,
         }),
         shape('roundRect', 340, 210, 600, 260, p, {
           fill: p.accentSoft,
@@ -590,14 +648,14 @@ export function buildLayoutPresetElements(
           strokeWidth: 2,
         }),
         text(primary, 370, 250, 540, 130, p, {
-          fontSize: autoFontSize(primary, 96, 540, 130),
+          fontSize: autoFontSize(primary, 96, 540, 130, p, 1),
           bold: true,
           align: 'center',
           color: p.accent,
           lineHeight: 1,
         }),
         text(rest.join('  ·  '), 370, 396, 540, 56, p, {
-          fontSize: 24,
+          fontSize: autoFontSize(rest.join('  ·  '), 24, 540, 56, p, 1.3),
           align: 'center',
           color: p.muted,
           lineHeight: 1.3,
@@ -623,14 +681,14 @@ export function buildLayoutPresetElements(
         elements.push(
           shape('ellipse', cx - 18, 384, 36, 36, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
           text(`Step ${index + 1}`, cx - 90, 320, 180, 40, p, {
-            fontSize: 20,
+            fontSize: autoFontSize(`Step ${index + 1}`, 20, 180, 40, p, 1.2),
             bold: true,
             align: 'center',
             color: p.accent,
             lineHeight: 1.2,
           }),
           text(step, cx - 95, 444, 190, 140, p, {
-            fontSize: 21,
+            fontSize: autoFontSize(step, 21, 190, 140, p, 1.35),
             align: 'center',
             lineHeight: 1.35,
           }),

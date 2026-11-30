@@ -130,6 +130,124 @@ function layoutFrom(value: unknown): SlideLayout {
   return 'content';
 }
 
+/* ------------------------------------------------------------------ *
+ * Presentation Architect — built-in design skill
+ *
+ * Prepended to every prompt that chooses or rewrites a layout so the model
+ * classifies the *content type* of a slide before it picks a shape. The same
+ * rules are re-checked locally by `enforceDesignSkill` after each pass, so a
+ * model that ignores the skill still cannot ship an overflowing slide.
+ * ------------------------------------------------------------------ */
+
+/** A pyramid tier / arrow step must be a label, never a sentence. */
+const MAX_DIAGRAM_ITEMS = 4;
+const MIN_DIAGRAM_ITEMS = 3;
+const MAX_DIAGRAM_WORDS = 4;
+/** Structured comparisons stay 2–4 columns wide so nothing wraps into mush. */
+const MIN_TABLE_COLUMNS = 2;
+const MAX_TABLE_COLUMNS = 4;
+const MAX_TABLE_ROWS = 10;
+/** `content` slides keep a third of the canvas empty on purpose. */
+const MAX_CONTENT_BULLETS = 8;
+const MAX_CONTENT_WORDS = 18;
+
+const DESIGN_SKILL = `
+DESIGN SKILL — PRESENTATION ARCHITECT (mandatory for every slide):
+Classify each slide FIRST, then choose the single layout that matches its real content type:
+- "chart" — ONLY when the slide holds genuine numeric trends or comparisons (2+ labelled values that are actual numbers). Never for qualitative prose.
+- "table" — ONLY for a structured comparison of 2–4 columns. Never for sentences, never for 5+ columns.
+- "pyramid" — ONLY for a 3–4 level hierarchy where EVERY tier is a short label of at most 4 words (maximum 4 tiers).
+- "arrow_flow" — ONLY for a 3–4 step sequence where EVERY step is a short label of at most 4 words (maximum 4 steps).
+  Never put a full sentence, an explanation, or a bilingual (বাংলা + English) paragraph inside a pyramid tier or a chevron arrow step. If the material needs more than 4 words per item, it is not a diagram — use "content".
+- "content" — every detailed explanation. Max ${MAX_CONTENT_BULLETS} bullets, max ${MAX_CONTENT_WORDS} words per bullet, and keep at least 30% of the slide as empty whitespace. 11+ bullets are automatically laid out in two columns.
+- "title" (slide 1), "section" (a divider), "conclusion" (the closing slide), "code" (real code only).
+When in doubt, choose "content": a clean readable slide always beats a decorative shape that overflows.
+Never repeat the same advanced layout (arrow_flow, pyramid, table, chart, code) twice in a row.
+`;
+
+function wordCount(value: string): number {
+  return value.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function isShortLabel(value: string): boolean {
+  const words = wordCount(value);
+  return words >= 1 && words <= MAX_DIAGRAM_WORDS;
+}
+
+function trimTable(rows: string[][], maxColumns: number, maxRows: number): string[][] {
+  return rows.slice(0, maxRows).map((row) => row.slice(0, maxColumns));
+}
+
+/** Validates one slide against the Design Skill. See `enforceDesignSkill`. */
+function enforceSlide(slide: RawSlide): void {
+  const bullets = slide.bullets.map((line) => line.trim()).filter(Boolean);
+
+  // Outline stage: nothing has been written yet, so there is nothing to
+  // validate — the guard runs again once the content pass fills the slide.
+  if (!bullets.length && !slide.tableRows?.length && !slide.chartData) return;
+
+  if (slide.type === 'pyramid' || slide.type === 'arrow_flow') {
+    const items = bullets.slice(0, MAX_DIAGRAM_ITEMS);
+    const valid =
+      items.length >= MIN_DIAGRAM_ITEMS &&
+      items.length <= MAX_DIAGRAM_ITEMS &&
+      items.every(isShortLabel);
+    if (valid) {
+      slide.bullets = items;
+    } else {
+      // Full sentences / bilingual paragraphs never fit inside a chevron.
+      slide.type = 'content';
+    }
+  }
+
+  if (slide.type === 'table') {
+    const rows = slide.tableRows ?? [];
+    const columns = rows.length ? Math.max(...rows.map((row) => row.length)) : 0;
+    if (!rows.length || columns < MIN_TABLE_COLUMNS) {
+      slide.type = 'content';
+    } else if (columns > MAX_TABLE_COLUMNS || rows.length > MAX_TABLE_ROWS + 1) {
+      slide.tableRows = trimTable(rows, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS + 1);
+    }
+  }
+
+  if (slide.type === 'chart') {
+    const values = slide.chartData?.values ?? [];
+    const finite = values.filter((value) => Number.isFinite(value));
+    const distinct = new Set(finite).size;
+    const labelled = (slide.chartData?.labels ?? []).filter((label) => label.trim()).length;
+    if (finite.length < 2 || labelled < 2 || distinct < 2) {
+      // No real numeric trend → the "chart" claim was false.
+      slide.type = 'content';
+    }
+  }
+
+  if (slide.type === 'code' && !slide.codeSnippet?.trim()) {
+    slide.type = 'content';
+  }
+
+  if (slide.type === 'content' || slide.type === 'section' || slide.type === 'conclusion') {
+    // Bounded, but never below the writer's own cap: dropping a bullet would
+    // lose source content the presenter asked for. The renderer splits >10
+    // bullets into two columns and shrinks the type to keep the whitespace.
+    slide.bullets = bullets.slice(0, MAX_BULLETS);
+  }
+}
+
+/**
+ * Local zero-overflow guard. Runs after every model pass so the deck obeys the
+ * Design Skill even when the model does not: diagrams only survive when they
+ * really are short labels, tables only when they are narrow, charts only when
+ * they carry real numbers — everything else falls back to a readable `content`
+ * slide, which the renderer sizes dynamically.
+ */
+function enforceDesignSkill(raw: RawSlide[]): void {
+  raw.forEach((slide, index) => {
+    // Slide 1 is always the title slide; `toDeck` re-asserts this.
+    if (index === 0) return;
+    enforceSlide(slide);
+  });
+}
+
 function dataUrlParts(dataUrl: string): { mimeType: string; data: string } {
   const match = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
   if (!match) return { mimeType: 'image/jpeg', data: dataUrl };
@@ -354,25 +472,19 @@ async function jsonPass<T>(
 function normalizeOutline(payload: OutlinePayload, count: number): { title: string; raw: RawSlide[] } {
   const incoming = Array.isArray(payload.slides) ? payload.slides : [];
   const raw: RawSlide[] = [];
-  const advancedLayouts: SlideLayout[] = ['arrow_flow', 'pyramid', 'table', 'chart', 'code'];
   let lastLayout: SlideLayout = 'title';
-  
+
   for (let index = 0; index < count; index += 1) {
     const item = incoming[index];
+    // Slide 1 is the cover; every other slide keeps the model's classification.
+    // The Design Skill decides the type — we never force a decorative layout
+    // onto content that does not fit it.
     let slideType = index === 0 ? 'title' : layoutFrom(item?.type);
-    
-    // Detect [DIAGRAM: ...] directives in source text for this slide area
-    // For now, vary layouts intelligently
-    if (index > 0 && index < count - 1) {
-      // Avoid repeating same layout
-      if (slideType === lastLayout && slideType === 'content') {
-        slideType = advancedLayouts[index % advancedLayouts.length];
-      }
-      // If source contains diagram hints, prefer specific layouts
-      // This will be enhanced in the prompt
+    if (slideType !== 'content' && slideType === lastLayout && slideType !== 'title') {
+      slideType = 'content';
     }
     lastLayout = slideType;
-    
+
     raw.push({
       title: asText(item?.title, `Slide ${index + 1}`),
       type: slideType,
@@ -518,22 +630,26 @@ If no directive, choose the most appropriate layout. Vary layouts - never use th
   onProgress({ step: 'outline', percent: 12, currentText: 'Planning the outline…' });
   const outlinePayload = await jsonPass<OutlinePayload>(
     credentials,
-    `Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${layoutTypes}"}]}. ${shared}${diagramInstruction}\n\nSource:\n${source}`,
+    `${DESIGN_SKILL}
+Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${layoutTypes}"}]}. ${shared}${diagramInstruction}\n\nSource:\n${source}`,
     images,
     input.referenceImage,
     `{"title":string,"slides":[{"title":string,"type":"${layoutTypes}"}]}`,
     signal,
   );
   const outline = normalizeOutline(outlinePayload, count);
+  enforceDesignSkill(outline.raw);
   onProgress({ step: 'outline', percent: 34, currentText: `${count} slides planned` });
 
   onProgress({ step: 'content', percent: 40, currentText: 'Writing slide content…' });
   const contentPayload = await jsonPass<ContentPayload>(
     credentials,
-    `Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[], "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}. 
-Include complete, rich content. Use as many bullets as the source needs (up to ${MAX_BULLETS} per slide), each concise but substantive. Include every important argument, example, number and definition from the source. Write 2-4 useful speaker-note sentences.
-For table slides: include "tableRows" as array of string arrays (header row first) with every relevant row.
-For chart slides: include "chartData" with labels, values, and label.
+    `${DESIGN_SKILL}
+Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[], "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+Include complete, rich content. Keep each bullet to at most ${MAX_CONTENT_WORDS} words and use at most ${MAX_CONTENT_BULLETS} bullets per content slide so the layout keeps its whitespace. Every important argument, example, number and definition from the source must still appear — move detail into speaker notes rather than crowding the slide. Write 2-4 useful speaker-note sentences.
+For pyramid and arrow_flow slides: only short labels (max ${MAX_DIAGRAM_WORDS} words, max ${MAX_DIAGRAM_ITEMS} items) — never sentences.
+For table slides: include "tableRows" as array of string arrays (header row first) with 2-4 columns and at most ${MAX_TABLE_ROWS} rows.
+For chart slides: include "chartData" with labels, values, and label — only when the numbers are real.
 For code slides: include "codeSnippet" with the code.
 imageTags must reference tags from the image catalog, or be empty.
 ${shared}${diagramInstruction}
@@ -549,13 +665,16 @@ ${source}`,
     signal,
   );
   mergeContent(outline.raw, contentPayload, images);
+  enforceDesignSkill(outline.raw);
   onProgress({ step: 'content', percent: 68, currentText: 'Content ready' });
 
   onProgress({ step: 'polish', percent: 74, currentText: 'Polishing the deck…' });
   const polishPayload = await jsonPass<PolishPayload>(
     credentials,
-    `Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
-Tighten wording without dropping important content; keep every substantive bullet (up to ${MAX_BULLETS}), rows, values and code lines. Set imageIndex to a valid catalog index or null.
+    `${DESIGN_SKILL}
+Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+Tighten wording without dropping important content; keep every substantive bullet (up to ${MAX_CONTENT_BULLETS} per content slide, ${MAX_CONTENT_WORDS} words each), rows, values and code lines. Set imageIndex to a valid catalog index or null.
+Re-check every "layout" against the DESIGN SKILL: a pyramid or arrow_flow tier/step must stay a ${MAX_DIAGRAM_WORDS}-word-or-shorter label, a table must stay 2-${MAX_TABLE_COLUMNS} columns, a chart needs real numbers. Otherwise use "content".
 Preserve tableRows, chartData, and codeSnippet from the draft.
 Ensure layout variety - never repeat the same advanced layout (arrow_flow, pyramid, table, chart, code) consecutively.
 ${shared}${diagramInstruction}
@@ -568,6 +687,7 @@ ${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slid
     signal,
   );
   mergePolish(outline.raw, polishPayload);
+  enforceDesignSkill(outline.raw);
   outline.raw.forEach((slide) => {
     if (slide.imageIndex !== null && slide.imageIndex >= images.length) slide.imageIndex = null;
   });
@@ -593,7 +713,8 @@ export async function regenerateSlide(
   const source = chunkText(sourceText(input), 8_000)[0] ?? '';
   const payload = await jsonPass<PolishPayload>(
     credentials,
-    `Recreate one presentation slide. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+    `${DESIGN_SKILL}
+Recreate one presentation slide. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
 Keep the same slide number in mind: ${index + 1} of ${deck.slides.length}.
 ${languageInstruction(deck.language)} ${themeInstruction(deck.theme)}
 
@@ -629,6 +750,8 @@ ${source}`,
       : current.chartData,
     codeSnippet: typeof item?.codeSnippet === 'string' ? item.codeSnippet : current.codeSnippet,
   };
+  // Same zero-overflow guard as the full deck pipeline (slide 1 stays a cover).
+  if (index > 0) enforceSlide(raw);
   const image =
     raw.imageIndex !== null && raw.imageIndex >= 0 ? input.images[raw.imageIndex] : undefined;
   onProgress?.({ step: 'polish', percent: 90, currentText: 'Slide recreated' });

@@ -276,6 +276,11 @@ export function SlideCanvas({
     const fill = isLine ? 'none' : projectColor(element.fill, 'fill');
     const stroke = projectColor(element.stroke, 'stroke');
     const strokeWidth = Math.max(0, element.strokeWidth);
+    // The path lives in a 0–100 box that is stretched to the element size, so
+    // the radius is split per axis to keep the corner round in screen pixels.
+    const rounded =
+      (element.shape === 'rect' || element.shape === 'roundRect') && (element.radius ?? 0) > 0;
+    const radius = Math.max(0, element.radius ?? (element.shape === 'roundRect' ? 24 : 0));
     return (
       <svg
         viewBox="0 0 100 100"
@@ -285,16 +290,33 @@ export function SlideCanvas({
         aria-hidden="true"
         style={{ display: 'block', overflow: 'visible' }}
       >
-        <path
-          d={shapePath(element.shape)}
-          fill={fill}
-          fillRule={shapeFillRule(element.shape)}
-          stroke={strokeWidth > 0 || isLine ? stroke : 'none'}
-          strokeWidth={isLine ? Math.max(1, strokeWidth || 1) : strokeWidth}
-          strokeDasharray={dashArray(element.borderStyle)}
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-        />
+        {rounded ? (
+          <rect
+            x={0}
+            y={0}
+            width={100}
+            height={100}
+            rx={Math.min(50, (radius * 100) / Math.max(1, element.w))}
+            ry={Math.min(50, (radius * 100) / Math.max(1, element.h))}
+            fill={fill}
+            stroke={strokeWidth > 0 ? stroke : 'none'}
+            strokeWidth={strokeWidth}
+            strokeDasharray={dashArray(element.borderStyle)}
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : (
+          <path
+            d={shapePath(element.shape)}
+            fill={fill}
+            fillRule={shapeFillRule(element.shape)}
+            stroke={strokeWidth > 0 || isLine ? stroke : 'none'}
+            strokeWidth={isLine ? Math.max(1, strokeWidth || 1) : strokeWidth}
+            strokeDasharray={dashArray(element.borderStyle)}
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
       </svg>
     );
   }
@@ -302,6 +324,11 @@ export function SlideCanvas({
   function renderElement(element: SlideElement) {
     const selected = interactive && selectedId === element.id;
     const opacity = elementOpacity(element) / 100;
+    const transforms = [
+      element.rotation ? `rotate(${element.rotation}deg)` : '',
+      element.flipH ? 'scaleX(-1)' : '',
+      element.flipV ? 'scaleY(-1)' : '',
+    ].filter(Boolean).join(' ');
     const base: CSSProperties = {
       position: 'absolute',
       left: element.x,
@@ -310,12 +337,15 @@ export function SlideCanvas({
       height: element.h,
       zIndex: element.z + 1,
       opacity,
-      transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined,
+      transform: transforms || undefined,
       outline: selected ? '3px solid #6366F1' : undefined,
       outlineOffset: 2,
       touchAction: interactive ? 'none' : undefined,
       cursor: interactive ? (element.locked ? 'not-allowed' : 'move') : undefined,
-      boxShadow: 'shadow' in element && element.shadow ? '0 8px 24px rgba(15, 23, 42, 0.28)' : undefined,
+      boxShadow:
+        'shadow' in element && element.shadow
+          ? `0 8px ${Math.max(0, element.shadowBlur ?? 24)}px rgba(15, 23, 42, 0.28)`
+          : undefined,
     };
 
     if (element.type === 'text') {

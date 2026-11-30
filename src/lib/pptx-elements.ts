@@ -37,6 +37,12 @@ const SHADOW: ShadowProps = {
   angle: 90,
 };
 
+/** PowerPoint's shadow blur is in points; the canvas stores slide pixels. */
+function shadowFor(element: { shadow?: boolean; shadowBlur?: number }): ShadowProps | undefined {
+  if (!element.shadow) return undefined;
+  return { ...SHADOW, blur: Math.min(100, Math.max(0, (element.shadowBlur ?? 24) * 0.75)) };
+}
+
 function hex(color: string): string {
   return color.replace(/^#/, '');
 }
@@ -141,6 +147,8 @@ function addText(page: Slide, element: TextSlideElement, background: string): vo
     charSpacing: element.letterSpacing ? element.letterSpacing * 0.75 : undefined,
     fill: element.backgroundColor ? { color: hex(element.backgroundColor) } : undefined,
     bullet: listStyle === 'bullet' ? { type: 'bullet' } : listStyle === 'numbered' ? { type: 'number' } : undefined,
+    flipH: element.flipH || undefined,
+    flipV: element.flipV || undefined,
     fit: 'shrink',
   });
 }
@@ -154,7 +162,9 @@ function addShape(pptx: PptxApi, page: Slide, element: ShapeSlideElement): void 
     w: pxToInches(element.w),
     h: pxToInches(element.h),
     rotate: element.rotation ?? 0,
-    shadow: element.shadow ? SHADOW : undefined,
+    flipH: element.flipH || undefined,
+    flipV: element.flipV || undefined,
+    shadow: shadowFor(element),
     line: isLine
       ? {
           color: hex(element.stroke),
@@ -182,7 +192,15 @@ function addShape(pptx: PptxApi, page: Slide, element: ShapeSlideElement): void 
     options.margin = 0.02;
     options.fit = 'shrink';
   }
-  page.addShape(pptx.ShapeType[PPTX_SHAPE_MAP[element.shape] as keyof typeof pptx.ShapeType], options as Parameters<Slide['addShape']>[1]);
+  // A custom corner radius turns a plain rectangle into a native roundRect so
+  // the softened corner survives editing in PowerPoint.
+  let shapeType = PPTX_SHAPE_MAP[element.shape] as keyof typeof pptx.ShapeType;
+  if ((element.shape === 'rect' || element.shape === 'roundRect') && (element.radius ?? 0) > 0) {
+    const halfShortSide = Math.max(1, Math.min(element.w, element.h) / 2);
+    options.rectRadius = Math.min(1, Math.max(0, (element.radius ?? 24) / halfShortSide));
+    if (element.shape === 'rect') shapeType = 'roundRect';
+  }
+  page.addShape(pptx.ShapeType[shapeType], options as Parameters<Slide['addShape']>[1]);
 }
 
 function addImage(pptx: PptxApi, page: Slide, element: ImageSlideElement): void {
@@ -196,8 +214,10 @@ function addImage(pptx: PptxApi, page: Slide, element: ImageSlideElement): void 
     h: pxToInches(element.h),
     transparency: transparencyFor(element),
     rotate: element.rotation ?? 0,
+    flipH: element.flipH || undefined,
+    flipV: element.flipV || undefined,
     rounding: fullyRounded,
-    shadow: element.shadow ? SHADOW : undefined,
+    shadow: shadowFor(element),
     sizing: {
       type: element.objectFit === 'cover' ? 'crop' : 'contain',
       w: pxToInches(element.w),
@@ -214,6 +234,9 @@ function addImage(pptx: PptxApi, page: Slide, element: ImageSlideElement): void 
       w: pxToInches(element.w),
       h: pxToInches(element.h),
       fill: { color: 'FFFFFF', transparency: 100 },
+      rotate: element.rotation ?? 0,
+      flipH: element.flipH || undefined,
+      flipV: element.flipV || undefined,
       line: {
         color: hex(element.stroke ?? '#0F172A'),
         width: Math.max(1, element.strokeWidth ?? 1),
@@ -239,7 +262,9 @@ async function addIcon(page: Slide, element: IconSlideElement): Promise<void> {
     h: pxToInches(element.h),
     transparency: transparencyFor(element),
     rotate: element.rotation ?? 0,
-    shadow: element.shadow ? SHADOW : undefined,
+    flipH: element.flipH || undefined,
+    flipV: element.flipV || undefined,
+    shadow: shadowFor(element),
     sizing: {
       type: 'contain',
       w: pxToInches(element.w),
