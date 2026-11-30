@@ -1,7 +1,6 @@
-import { Directory, Filesystem } from '@capacitor/filesystem';
-import { Capacitor } from '@capacitor/core';
-import { Share } from '@capacitor/share';
 import type { GeneratedDeck } from '@/features/studio/types';
+import { base64ToBlob } from './native-export';
+import { addElementsSlide } from './pptx-elements';
 import {
   addTitleSlide,
   addContentSlide,
@@ -44,9 +43,15 @@ export async function buildPptx(deck: GeneratedDeck): Promise<PptxResult> {
   };
 
   deck.slides.forEach((slide, index) => {
+    // Explicit elements are the single source of truth: preview, editor and
+    // export all read the same model, so manual edits survive faithfully.
+    if (slide.elements?.length) {
+      addElementsSlide(pptx, slide, deck);
+      return;
+    }
+
     const isFirstSlide = index === 0;
     const isLastSlide = index === deck.slides.length - 1;
-
     if (slide.layout === 'title' && isFirstSlide) {
       addTitleSlide(pptx, slide, deck.theme, deck.language);
     } else if (slide.layout === 'arrow_flow') {
@@ -82,19 +87,8 @@ function fontFor(language: string): string {
   return 'Manrope, sans-serif';
 }
 
-function base64ToBlob(base64: string): Blob {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new Blob([bytes], {
-    type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  });
-}
-
 export function downloadPptx(base64: string, fileName: string): void {
-  const url = URL.createObjectURL(base64ToBlob(base64));
+  const url = URL.createObjectURL(base64ToBlob(base64, 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName;
@@ -102,24 +96,4 @@ export function downloadPptx(base64: string, fileName: string): void {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
-}
-
-export async function sharePptx(base64: string, fileName: string): Promise<'shared' | 'downloaded'> {
-  if (!Capacitor.isNativePlatform()) {
-    downloadPptx(base64, fileName);
-    return 'downloaded';
-  }
-  await Filesystem.writeFile({
-    path: fileName,
-    data: base64,
-    directory: Directory.Cache,
-  });
-  const { uri } = await Filesystem.getUri({ path: fileName, directory: Directory.Cache });
-  await Share.share({
-    title: fileName,
-    text: 'Editable PowerPoint deck made with JH SlideCraft',
-    files: [uri],
-    dialogTitle: 'Share deck',
-  });
-  return 'shared';
 }

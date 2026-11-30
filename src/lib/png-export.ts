@@ -2,10 +2,20 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { DECK_THEMES } from '@/config/themes';
-import type { GeneratedDeck, GeneratedSlide } from '@/features/studio/types';
+import type {
+  ChartSlideElement,
+  GeneratedDeck,
+  GeneratedSlide,
+  ImageSlideElement,
+  ShapeSlideElement,
+  SlideElement,
+  TableSlideElement,
+  TextSlideElement,
+} from '@/features/studio/types';
+import { SLIDE_HEIGHT, SLIDE_WIDTH } from './slide-geometry';
 
-const CANVAS_W = 1600;
-const CANVAS_H = 900;
+const CANVAS_W = SLIDE_WIDTH;
+const CANVAS_H = SLIDE_HEIGHT;
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -14,14 +24,17 @@ export interface SafePngResult {
   fileName: string;
 }
 
+export interface SafePngSlide {
+  fileName: string;
+  blob: Blob;
+}
+
 function color(value: string): string {
   return value.startsWith('#') ? value : `#${value}`;
 }
 
-function fontStack(deck: GeneratedDeck): string {
-  return deck.language === 'bn' || deck.language === 'bilingual'
-    ? '"Noto Sans Bengali Variable", "Nirmala UI", Vrinda, sans-serif'
-    : '"Manrope", sans-serif';
+function fontStack(family: string): string {
+  return family.split(',')[0].replace(/["']/g, '').trim() || 'Manrope';
 }
 
 function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
@@ -36,40 +49,25 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
-  ctx.fill();
 }
 
-function wrapText(ctx: Ctx, text: string, maxWidth: number, maxLines: number): string[] {
-  const tokens = text.trim().split(/\s+/).filter(Boolean);
+function wrapLines(ctx: Ctx, text: string, maxWidth: number, maxLines: number): string[] {
   const lines: string[] = [];
-  let current = '';
-  for (const token of tokens) {
-    const candidate = current ? `${current} ${token}` : token;
-    if (ctx.measureText(candidate).width > maxWidth && current) {
-      lines.push(current);
-      current = token;
-      if (lines.length >= maxLines) break;
-    } else {
-      current = candidate;
+  text.split('\n').forEach((paragraph) => {
+    const tokens = paragraph.trim().split(/\s+/).filter(Boolean);
+    let current = '';
+    for (const token of tokens) {
+      const candidate = current ? `${current} ${token}` : token;
+      if (ctx.measureText(candidate).width > maxWidth && current) {
+        lines.push(current);
+        current = token;
+      } else {
+        current = candidate;
+      }
     }
-  }
-  if (current && lines.length < maxLines) lines.push(current);
-  return lines.length ? lines : [text];
-}
-
-function drawCenteredText(
-  ctx: Ctx,
-  text: string,
-  cx: number,
-  top: number,
-  maxWidth: number,
-  maxLines: number,
-  lineHeight: number,
-): void {
-  const lines = wrapText(ctx, text, maxWidth, maxLines);
-  lines.forEach((line, index) => {
-    ctx.fillText(line, cx, top + index * lineHeight);
+    if (current) lines.push(current);
   });
+  return lines.slice(0, Math.max(1, maxLines));
 }
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
@@ -81,252 +79,231 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
-function drawHeader(
-  ctx: Ctx,
-  slide: GeneratedSlide,
-  themeId: GeneratedDeck['theme'],
-  deck: GeneratedDeck,
-  index: number,
-  total: number,
-): void {
-  const theme = DECK_THEMES[themeId];
-  const font = fontStack(deck);
-  ctx.fillStyle = color(theme.background);
+function drawBackground(ctx: Ctx, slide: GeneratedSlide, deck: GeneratedDeck): void {
+  const theme = DECK_THEMES[deck.theme] ?? DECK_THEMES.editorial;
+  const background = slide.background;
+  if (background?.kind === 'gradient') {
+    const gradient = background.vertical === false
+      ? ctx.createLinearGradient(0, 0, CANVAS_W, 0)
+      : ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    gradient.addColorStop(0, color(background.color));
+    gradient.addColorStop(1, color(background.color2 ?? theme.accentSoft));
+    ctx.fillStyle = gradient;
+  } else {
+    ctx.fillStyle = color(background?.color ?? theme.background);
+  }
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  ctx.fillStyle = color(theme.accent);
-  ctx.fillRect(0, 0, 14, CANVAS_H);
-
-  ctx.fillStyle = color(theme.accentSoft);
-  roundRect(ctx, 72, 62, 126, 52, 26);
-  ctx.fillStyle = color(theme.accent);
-  ctx.font = `bold 26px "Manrope", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText(String(index + 1).padStart(2, '0'), 135, 97);
-  ctx.textAlign = 'left';
-
-  ctx.fillStyle = color(theme.text);
-  ctx.font = `bold 54px ${font}`;
-  const titleLines = wrapText(ctx, slide.title, CANVAS_W - 190, 2);
-  titleLines.forEach((line, i) => ctx.fillText(line, 72, 190 + i * 62));
-
-  ctx.fillStyle = color(theme.muted);
-  ctx.font = '24px "Manrope", sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${index + 1} / ${total}`, CANVAS_W - 72, CANVAS_H - 46);
-  ctx.textAlign = 'left';
 }
 
-function drawFeatureSlide(ctx: Ctx, slide: GeneratedSlide, deck: GeneratedDeck, themeId: GeneratedDeck['theme'], index: number, total: number): void {
-  const theme = DECK_THEMES[themeId];
-  const font = fontStack(deck);
-  const accent = color(theme.accent);
-  const accentSoft = color(theme.accentSoft);
-  const text = color(theme.text);
-  const muted = color(theme.muted);
-  drawHeader(ctx, slide, themeId, deck, index, total);
+function drawText(ctx: Ctx, element: TextSlideElement): void {
+  const size = Math.max(6, element.fontSize);
+  ctx.font = `${element.italic ? 'italic ' : ''}${element.bold ? 'bold ' : ''}${size}px ${fontStack(element.fontFamily)}`;
+  ctx.fillStyle = color(element.color);
+  ctx.textAlign = element.align;
+  ctx.textBaseline = 'top';
+  const anchorX = element.align === 'center' ? element.x + element.w / 2 : element.align === 'right' ? element.x + element.w : element.x;
+  const lineHeight = size * element.lineHeight;
+  const maxLines = Math.max(1, Math.floor(element.h / lineHeight));
+  const lines = wrapLines(ctx, element.text, element.w, maxLines);
+  lines.forEach((line, index) => {
+    const y = element.y + index * lineHeight;
+    ctx.fillText(line, anchorX, y, element.w);
+    if (element.underline) {
+      const width = ctx.measureText(line).width;
+      const startX = element.align === 'center' ? anchorX - width / 2 : element.align === 'right' ? anchorX - width : anchorX;
+      ctx.fillRect(startX, y + size + 2, width, Math.max(1, size / 20));
+    }
+  });
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+}
 
-  if (slide.layout === 'arrow_flow') {
-    const steps = slide.bullets.slice(0, 4);
-    const gap = 24;
-    const boxW = (CANVAS_W - 170 - gap * Math.max(0, steps.length - 1)) / Math.max(1, steps.length);
-    const boxH = 130;
-    const y = 400;
-    steps.forEach((step, i) => {
-      const x = 85 + i * (boxW + gap);
-      ctx.fillStyle = i % 2 === 0 ? accent : accentSoft;
+function shapePath(ctx: Ctx, element: ShapeSlideElement): void {
+  const { x, y, w, h, shape } = element;
+  ctx.beginPath();
+  if (shape === 'ellipse') {
+    ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else if (shape === 'arrow' || shape === 'chevron') {
+    const notch = Math.min(w * 0.22, h * 0.5);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w - notch, y);
+    ctx.lineTo(x + w, y + h / 2);
+    ctx.lineTo(x + w - notch, y + h);
+    ctx.lineTo(x, y + h);
+    if (shape === 'arrow') ctx.lineTo(x + notch, y + h / 2);
+    ctx.closePath();
+  } else if (shape === 'triangle' || shape === 'pyramid') {
+    ctx.moveTo(x + w / 2, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+    ctx.closePath();
+  } else if (shape === 'trapezoid') {
+    ctx.moveTo(x + w * 0.2, y);
+    ctx.lineTo(x + w * 0.8, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+    ctx.closePath();
+  } else if (shape === 'roundRect') {
+    ctx.roundRect(x, y, w, h, Math.min(28, h / 4));
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+}
+
+async function drawShape(ctx: Ctx, element: ShapeSlideElement): Promise<void> {
+  const isLine = element.shape === 'line';
+  ctx.save();
+  if (isLine) {
+    ctx.strokeStyle = color(element.stroke);
+    ctx.lineWidth = Math.max(1, element.strokeWidth);
+    ctx.beginPath();
+    ctx.moveTo(element.x, element.y + element.h / 2);
+    ctx.lineTo(element.x + element.w, element.y + element.h / 2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  shapePath(ctx, element);
+  ctx.fillStyle = color(element.fill);
+  ctx.fill();
+  if (element.strokeWidth > 0) {
+    ctx.strokeStyle = color(element.stroke);
+    ctx.lineWidth = element.strokeWidth;
+    ctx.stroke();
+  }
+  if (element.text) {
+    ctx.fillStyle = color(element.textColor);
+    ctx.font = `bold ${Math.max(6, element.textSize)}px Manrope, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lines = wrapLines(ctx, element.text, element.w - 24, Math.max(1, Math.floor(element.h / (element.textSize * 1.25))));
+    lines.forEach((line, index) => {
+      ctx.fillText(line, element.x + element.w / 2, element.y + element.h / 2 + (index - (lines.length - 1) / 2) * element.textSize * 1.25, element.w - 24);
+    });
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+}
+
+async function drawImage(ctx: Ctx, element: ImageSlideElement): Promise<void> {
+  const image = await loadImage(element.src);
+  if (!image) return;
+  ctx.save();
+  roundRect(ctx, element.x, element.y, element.w, element.h, Math.max(0, element.radius));
+  ctx.clip();
+  if (element.fit === 'cover') {
+    const scale = Math.max(element.w / image.width, element.h / image.height);
+    const drawW = image.width * scale;
+    const drawH = image.height * scale;
+    ctx.drawImage(image, element.x + (element.w - drawW) / 2, element.y + (element.h - drawH) / 2, drawW, drawH);
+  } else {
+    const scale = Math.min(element.w / image.width, element.h / image.height);
+    const drawW = image.width * scale;
+    const drawH = image.height * scale;
+    ctx.drawImage(image, element.x + (element.w - drawW) / 2, element.y + (element.h - drawH) / 2, drawW, drawH);
+  }
+  ctx.restore();
+}
+
+function drawTable(ctx: Ctx, element: TableSlideElement, deck: GeneratedDeck): void {
+  const theme = DECK_THEMES[deck.theme] ?? DECK_THEMES.editorial;
+  const columns = Math.max(1, ...element.rows.map((row) => row.length));
+  const rowH = element.h / Math.max(1, element.rows.length);
+  const colW = element.w / columns;
+  const size = Math.max(6, element.fontSize);
+  ctx.font = `${size}px Manrope, sans-serif`;
+  ctx.textBaseline = 'middle';
+  element.rows.forEach((row, rowIndex) => {
+    for (let columnIndex = 0; columnIndex < columns; columnIndex += 1) {
+      const x = element.x + columnIndex * colW;
+      const y = element.y + rowIndex * rowH;
+      const isHeader = element.headerRow && rowIndex === 0;
+      ctx.fillStyle = isHeader ? color(theme.accent) : rowIndex % 2 === 0 ? color(theme.surface) : color(theme.background);
+      ctx.fillRect(x, y, colW, rowH);
+      ctx.strokeStyle = color(element.borderColor);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, colW, rowH);
+      ctx.fillStyle = isHeader ? '#FFFFFF' : color(theme.text);
+      if (isHeader) ctx.font = `bold ${size}px Manrope, sans-serif`;
+      ctx.fillText(row[columnIndex] ?? '', x + 10, y + rowH / 2, colW - 20);
+      if (isHeader) ctx.font = `${size}px Manrope, sans-serif`;
+    }
+  });
+  ctx.textBaseline = 'alphabetic';
+}
+
+function drawChart(ctx: Ctx, element: ChartSlideElement): void {
+  const max = Math.max(1, ...element.values.map((value) => Math.abs(value)));
+  const palette = element.colors.length ? element.colors.map(color) : ['#4F46E5'];
+  if (element.chart === 'pie') {
+    const total = element.values.reduce((sum, value) => sum + Math.abs(value), 0) || 1;
+    const cx = element.x + element.w / 2;
+    const cy = element.y + element.h / 2;
+    const radius = Math.min(element.w, element.h) / 2 - 16;
+    let angle = -Math.PI / 2;
+    element.values.forEach((value, index) => {
+      const sweep = (Math.abs(value) / total) * Math.PI * 2;
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + boxW - 36, y);
-      ctx.lineTo(x + boxW, y + boxH / 2);
-      ctx.lineTo(x + boxW - 36, y + boxH);
-      ctx.lineTo(x, y + boxH);
-      ctx.lineTo(x + 36, y + boxH / 2);
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, angle, angle + sweep);
       ctx.closePath();
+      ctx.fillStyle = palette[index % palette.length];
       ctx.fill();
-      ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : text;
-      ctx.font = `bold 24px ${font}`;
-      ctx.textAlign = 'center';
-      drawCenteredText(ctx, step, x + boxW / 2, y + 52, boxW - 70, 2, 30);
-      ctx.textAlign = 'left';
+      angle += sweep;
     });
-    return;
-  }
-
-  if (slide.layout === 'pyramid') {
-    const tiers = slide.bullets.slice(0, 4);
-    const baseW = 900;
-    const tierH = 112;
-    tiers.forEach((tier, i) => {
-      const w = baseW * (1 - i * 0.22);
-      const x = (CANVAS_W - w) / 2;
-      const y = 330 + i * (tierH + 18);
-      ctx.fillStyle = i % 2 === 0 ? accent : accentSoft;
-      ctx.beginPath();
-      ctx.moveTo(x + 46, y);
-      ctx.lineTo(x + w - 46, y);
-      ctx.lineTo(x + w, y + tierH);
-      ctx.lineTo(x, y + tierH);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : text;
-      ctx.font = `bold 26px ${font}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(tier, CANVAS_W / 2, y + 70, w - 100);
-      ctx.textAlign = 'left';
-    });
-    return;
-  }
-
-  if (slide.layout === 'table') {
-    const rows = slide.tableRows?.length ? slide.tableRows : slide.bullets.map((bullet, i) => [String(i + 1), bullet, '']);
-    const colCount = Math.max(1, ...rows.map((row) => row.length));
-    const tableW = CANVAS_W - 170;
-    const colW = tableW / colCount;
-    const rowH = Math.min(86, 420 / Math.max(1, rows.length));
-    const startX = 85;
-    const startY = 330;
-    rows.forEach((row, rowIndex) => {
-      row.forEach((cell, colIndex) => {
-        const x = startX + colIndex * colW;
-        const y = startY + rowIndex * rowH;
-        ctx.fillStyle = rowIndex === 0 ? accent : rowIndex % 2 === 0 ? color(theme.surface) : color(theme.background);
-        ctx.fillRect(x, y, colW, rowH);
-        ctx.strokeStyle = muted;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x, y, colW, rowH);
-        ctx.fillStyle = rowIndex === 0 ? '#FFFFFF' : text;
-        ctx.font = `${rowIndex === 0 ? 'bold ' : ''}22px ${font}`;
-        ctx.fillText(cell, x + 14, y + rowH / 2 + 8, colW - 28);
-      });
-    });
-    return;
-  }
-
-  if (slide.layout === 'chart') {
-    const chart = slide.chartData ?? {
-      labels: slide.bullets.slice(0, 6).map((_, i) => `Item ${i + 1}`),
-      values: slide.bullets.slice(0, 6).map(() => 40),
-      label: 'Values',
-    };
-    const max = Math.max(1, ...chart.values);
-    const areaX = 110;
-    const areaY = 690;
-    const areaW = CANVAS_W - 220;
-    const areaH = 390;
-    const barW = areaW / Math.max(1, chart.values.length);
-    ctx.strokeStyle = muted;
+  } else {
+    const areaX = element.x + 40;
+    const areaY = element.y + element.h - 40;
+    const areaW = element.w - 60;
+    const areaH = element.h - 80;
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(areaX, areaY);
     ctx.lineTo(areaX + areaW, areaY);
     ctx.stroke();
-    chart.values.forEach((value, i) => {
-      const h = (value / max) * areaH;
-      const x = areaX + i * barW + barW * 0.18;
-      const y = areaY - h;
-      const gradient = ctx.createLinearGradient(0, y, 0, areaY);
-      gradient.addColorStop(0, accent);
-      gradient.addColorStop(1, accentSoft);
-      ctx.fillStyle = gradient;
-      roundRect(ctx, x, y, barW * 0.64, h, 10);
-      ctx.fillStyle = muted;
-      ctx.font = '20px "Manrope", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(String(chart.labels[i] ?? ''), x + barW * 0.32, areaY + 32, barW - 8);
-      ctx.fillStyle = accent;
-      ctx.font = 'bold 20px "Manrope", sans-serif';
-      ctx.fillText(String(value), x + barW * 0.32, y - 12);
-      ctx.textAlign = 'left';
-    });
-    return;
-  }
-
-  if (slide.layout === 'code') {
-    ctx.fillStyle = '#1E1E1E';
-    roundRect(ctx, 85, 320, CANVAS_W - 170, 480, 18);
-    ctx.fillStyle = '#D4D4D4';
-    ctx.font = '22px "JetBrains Mono", Consolas, monospace';
-    const lines = (slide.codeSnippet || slide.bullets.join('\n')).split('\n').slice(0, 18);
-    lines.forEach((line, i) => ctx.fillText(line, 115, 365 + i * 26, CANVAS_W - 230));
-    return;
-  }
-
-  if (slide.image) {
-    // Handled after layout by drawSlide.
-  }
-
-  const bullets = slide.bullets.slice(0, 5);
-  ctx.font = `28px ${font}`;
-  bullets.forEach((bullet, i) => {
-    const y = 360 + i * 88;
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(100, y - 9, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = text;
-    const lines = wrapText(ctx, bullet, CANVAS_W - 260, 2);
-    lines.forEach((line, lineIndex) => ctx.fillText(line, 126, y + lineIndex * 36));
-  });
-}
-
-function drawSpecialSlide(ctx: Ctx, slide: GeneratedSlide, deck: GeneratedDeck, themeId: GeneratedDeck['theme']): void {
-  const theme = DECK_THEMES[themeId];
-  const font = fontStack(deck);
-  const accent = color(theme.accent);
-  const accentSoft = color(theme.accentSoft);
-  const text = color(theme.text);
-  const muted = color(theme.muted);
-
-  ctx.fillStyle = color(theme.background);
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  ctx.fillStyle = accent;
-  ctx.fillRect(0, 0, 16, CANVAS_H);
-  ctx.textAlign = 'center';
-
-  if (slide.layout === 'conclusion') {
-    ctx.fillStyle = accentSoft;
-    roundRect(ctx, 400, 250, 800, 420, 36);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.fillStyle = text;
-    ctx.font = `bold 52px ${font}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(slide.title, CANVAS_W / 2, 350, 720);
-    ctx.font = `26px ${font}`;
-    slide.bullets.slice(0, 5).forEach((bullet, i) => {
-      ctx.fillStyle = accent;
-      ctx.fillText('✓', 460, 430 + i * 44);
-      ctx.fillStyle = text;
-      ctx.textAlign = 'left';
-      ctx.fillText(bullet, 500, 430 + i * 44, 640);
-      ctx.textAlign = 'center';
-    });
-  } else {
-    ctx.fillStyle = text;
-    ctx.font = `bold ${slide.layout === 'title' ? 78 : 68}px ${font}`;
-    drawCenteredText(ctx, slide.title, CANVAS_W / 2, slide.layout === 'title' ? 380 : 400, CANVAS_W - 260, 3, 84);
-    if (slide.bullets[0]) {
-      ctx.fillStyle = muted;
-      ctx.font = `30px ${font}`;
-      ctx.fillText(slide.bullets[0], CANVAS_W / 2, 620, CANVAS_W - 320);
+    const slot = areaW / Math.max(1, element.values.length);
+    if (element.chart === 'line') {
+      ctx.beginPath();
+      element.values.forEach((value, index) => {
+        const px = areaX + slot * (index + 0.5);
+        const py = areaY - (Math.abs(value) / max) * areaH;
+        if (index === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.strokeStyle = palette[0];
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      element.values.forEach((value, index) => {
+        const px = areaX + slot * (index + 0.5);
+        const py = areaY - (Math.abs(value) / max) * areaH;
+        ctx.beginPath();
+        ctx.arc(px, py, 5, 0, Math.PI * 2);
+        ctx.fillStyle = palette[0];
+        ctx.fill();
+      });
+    } else {
+      element.values.forEach((value, index) => {
+        const barH = (Math.abs(value) / max) * areaH;
+        const x = areaX + slot * index + slot * 0.18;
+        const y = areaY - barH;
+        ctx.fillStyle = palette[index % palette.length];
+        roundRect(ctx, x, y, slot * 0.64, barH, 8);
+      });
     }
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 22px "Manrope", sans-serif';
-    ctx.fillText('JH SLIDECRAFT', CANVAS_W / 2, CANVAS_H - 80);
+    ctx.fillStyle = '#64748B';
+    ctx.font = '16px Manrope, sans-serif';
+    ctx.textAlign = 'center';
+    element.labels.forEach((label, index) => {
+      ctx.fillText(label, areaX + slot * (index + 0.5), areaY + 28, slot - 4);
+    });
+    ctx.textAlign = 'left';
   }
-  ctx.textAlign = 'left';
-}
-
-async function drawSlide(ctx: Ctx, slide: GeneratedSlide, deck: GeneratedDeck, index: number, total: number): Promise<void> {
-  const isSpecial = slide.layout === 'title' || slide.layout === 'section' || slide.layout === 'conclusion';
-  if (isSpecial) {
-    drawSpecialSlide(ctx, slide, deck, deck.theme);
-  } else {
-    drawFeatureSlide(ctx, slide, deck, deck.theme, index, total);
-  }
-  if (slide.image) {
-    const image = await loadImage(slide.image.dataUrl);
-    if (image) ctx.drawImage(image, CANVAS_W - 470, CANVAS_H - 380, 400, 240);
+  if (element.title) {
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 20px Manrope, sans-serif';
+    ctx.fillText(element.title, element.x + 12, element.y + 28, element.w - 24);
   }
 }
 
@@ -336,19 +313,63 @@ function canvasToBase64(canvas: HTMLCanvasElement): string {
   return comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
 }
 
+/** Renders the exact same 1280×720 element model used by preview, editor and slideshow. */
+export async function renderSlideCanvas(
+  slide: GeneratedSlide,
+  deck: GeneratedDeck,
+  _index: number,
+  _total: number,
+): Promise<HTMLCanvasElement> {
+  const canvas = document.createElement('canvas');
+  canvas.width = CANVAS_W;
+  canvas.height = CANVAS_H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas is not available for PNG export.');
+
+  drawBackground(ctx, slide, deck);
+  const elements = [...(slide.elements ?? [])].sort((a, b) => a.z - b.z);
+  for (const element of elements as SlideElement[]) {
+    switch (element.type) {
+      case 'text':
+        drawText(ctx, element);
+        break;
+      case 'shape':
+        await drawShape(ctx, element);
+        break;
+      case 'image':
+        await drawImage(ctx, element);
+        break;
+      case 'table':
+        drawTable(ctx, element, deck);
+        break;
+      case 'chart':
+        drawChart(ctx, element);
+        break;
+      default:
+        break;
+    }
+  }
+  return canvas;
+}
+
+export async function buildPngSlides(deck: GeneratedDeck): Promise<SafePngSlide[]> {
+  const slides: SafePngSlide[] = [];
+  for (let index = 0; index < deck.slides.length; index += 1) {
+    const canvas = await renderSlideCanvas(deck.slides[index], deck, index, deck.slides.length);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('Canvas is not available for PNG export.');
+    slides.push({ fileName: `${String(index + 1).padStart(2, '0')}.png`, blob });
+  }
+  return slides;
+}
+
 export async function buildSafePngZip(deck: GeneratedDeck): Promise<SafePngResult> {
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const folder = zip.folder('slides') ?? zip;
 
   for (let index = 0; index < deck.slides.length; index += 1) {
-    const canvas = document.createElement('canvas');
-    canvas.width = CANVAS_W;
-    canvas.height = CANVAS_H;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas is not available for PNG export.');
-    ctx.textBaseline = 'alphabetic';
-    await drawSlide(ctx, deck.slides[index], deck, index, deck.slides.length);
+    const canvas = await renderSlideCanvas(deck.slides[index], deck, index, deck.slides.length);
     folder.file(`${String(index + 1).padStart(2, '0')}.png`, canvasToBase64(canvas), { base64: true });
   }
 
@@ -356,7 +377,7 @@ export async function buildSafePngZip(deck: GeneratedDeck): Promise<SafePngResul
     'JH SlideCraft — Safe PNG Export',
     `Deck: ${deck.title}`,
     `Slides: ${deck.slides.length}`,
-    'Each slide is a 1600x900 PNG with fonts flattened for reliable viewing.',
+    `Each slide is a ${CANVAS_W}x${CANVAS_H} PNG with fonts flattened for reliable viewing.`,
   ].join('\n'));
 
   const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });

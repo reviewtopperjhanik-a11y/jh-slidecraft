@@ -10,6 +10,7 @@ import { SettingsModal } from '@/features/settings/SettingsModal';
 import type { SettingsTab } from '@/features/settings/settings-context';
 import { useSettings } from '@/features/settings/useSettings';
 import { useByok } from '@/features/byok/useByok';
+import { useBackHandler } from '@/lib/back-navigation';
 
 type SplashPhase = 'splash' | 'leaving' | 'ready';
 type Overlay = 'settings' | 'developer' | null;
@@ -55,6 +56,25 @@ export default function App() {
     setDeveloperReturnsToSettings(fromSettings);
     setOverlay('developer');
   }
+
+  // Top-level back handler: overlays and the overview view close before the
+  // studio pages get a chance to handle the event.
+  useBackHandler(100, () => {
+    if (phase !== 'ready') return true;
+    if (overlay === 'developer' && developerReturnsToSettings) {
+      openSettings('about');
+      return true;
+    }
+    if (overlay !== null) {
+      setOverlay(null);
+      return true;
+    }
+    if (view !== 'studio') {
+      setView('studio');
+      return true;
+    }
+    return false;
+  });
 
   return (
     <div data-entered={phase !== 'splash' ? 'true' : 'false'}>

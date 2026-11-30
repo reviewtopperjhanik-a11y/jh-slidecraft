@@ -1,6 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/useToast';
 import { useByok } from '@/features/byok/useByok';
+import {
+  materializeDeck,
+  blankSlide,
+} from '@/features/studio/slide-elements';
 import type { GeneratedDeck, GeneratedSlide, GenerationInput } from '@/features/studio/types';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -11,8 +15,18 @@ import {
   type GenerationStep,
   type ProgressUpdate,
 } from './ai-generation';
-import { buildPptx, downloadPptx, sharePptx, type PptxResult } from './pptx-export';
-import { buildSafePngZip, downloadSafePngZip, shareSafePngZip } from './png-export';
+import { buildPptx, downloadPptx, type PptxResult } from './pptx-export';
+import {
+  base64ToBlob,
+  isNativeExport,
+  saveExportBlob,
+  shareSavedExport,
+} from './native-export';
+import {
+  buildPngSlides,
+  buildSafePngZip,
+  downloadSafePngZip,
+} from './png-export';
 
 export type GenerationStatus = 'idle' | 'generating' | 'done' | 'error';
 
@@ -34,6 +48,10 @@ function messageOf(error: unknown): { code: string; message: string } {
   return { code: 'unknown', message: 'Something went wrong.' };
 }
 
+function slug(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'jh-slidecraft';
+}
+
 export function useGeneration() {
   const { activeProvider, meta, models, getKey } = useByok();
   const toast = useToast();
@@ -46,6 +64,7 @@ export function useGeneration() {
   const [pptx, setPptx] = useState<PptxResult | null>(null);
   const [slideBusy, setSlideBusy] = useState<number | null>(null);
   const deckRef = useRef<GeneratedDeck | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const credentials = useCallback(async (): Promise<AiCredentials> => {
     if (!meta[activeProvider]) {
@@ -56,9 +75,10 @@ export function useGeneration() {
   }, [activeProvider, getKey, meta, models, t]);
 
   const commitDeck = useCallback(async (nextDeck: GeneratedDeck) => {
-    deckRef.current = nextDeck;
-    setDeckState(nextDeck);
-    const exported = await buildPptx(nextDeck);
+    const normalized = materializeDeck(nextDeck);
+    deckRef.current = normalized;
+    setDeckState(normalized);
+    const exported = await buildPptx(normalized);
     setPptx(exported);
     return exported;
   }, []);
@@ -71,7 +91,10 @@ export function useGeneration() {
   );
 
   const generate = useCallback(
-    async (input: GenerationInput) => {
+    async (input: GenerationInput): Promise<boolean> => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       setStatus('generating');
       setResult({ success: false });
       setDeckState(null);
@@ -81,21 +104,52 @@ export function useGeneration() {
 
       try {
         const auth = await credentials();
-        const generated = await generateDeck(input, auth, setProgress);
+        const generated = await generateDeck(input, auth, setProgress, controller.signal);
+        if (controller.signal.aborted) return false;
         setProgress({ step: 'export', percent: 96, currentText: t.studio.progress.exporting });
         const exported = await commitDeck(generated);
+        if (controller.signal.aborted) return false;
         setStatus('done');
         setProgress({ step: 'export', percent: 100, currentText: t.studio.progress.complete });
         setResult({ success: true, fileName: exported.fileName });
         toast.show(t.studio.toast.generated, 'success');
+        return true;
       } catch (error) {
+        if (controller.signal.aborted) return false;
         const failure = messageOf(error);
         setStatus('error');
         setResult({ success: false, error: failure });
         toast.show(failure.message, 'error');
+        return false;
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
       }
     },
     [commitDeck, credentials, t, toast],
+  );
+
+  const cancelGeneration = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStatus('idle');
+    setProgress(INITIAL_PROGRESS);
+    setResult({ success: false });
+  }, []);
+
+  const createBlankDeck = useCallback(
+    async (input: GenerationInput): Promise<GeneratedDeck | null> => {
+      const deck: GeneratedDeck = {
+        title: input.topic.trim() || t.studio.preview.newSlideTitle,
+        language: input.language,
+        theme: input.theme,
+        slides: [blankSlide(1, t.studio.preview.newSlideTitle, input.theme)],
+      };
+      await commitDeck(deck);
+      setStatus('done');
+      setResult({ success: true, fileName: `${slug(deck.title)}.pptx` });
+      return deckRef.current;
+    },
+    [commitDeck, t],
   );
 
   const exportDeck = useCallback(async () => {
@@ -103,8 +157,13 @@ export function useGeneration() {
       const current = pptx ?? (deckRef.current ? await buildPptx(deckRef.current) : null);
       if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
       if (!pptx) setPptx(current);
-      downloadPptx(current.base64, current.fileName);
-      toast.show(t.studio.toast.exported, 'success');
+      if (isNativeExport()) {
+        const saved = await saveExportBlob(current.fileName, base64ToBlob(current.base64, 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
+        if (saved) toast.show(`${t.studio.toast.exported} · ${saved.path}`, 'success');
+      } else {
+        downloadPptx(current.base64, current.fileName);
+        toast.show(t.studio.toast.exported, 'success');
+      }
     } catch (error) {
       toast.show(messageOf(error).message, 'error');
     }
@@ -115,8 +174,15 @@ export function useGeneration() {
       const current = pptx ?? (deckRef.current ? await buildPptx(deckRef.current) : null);
       if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
       if (!pptx) setPptx(current);
-      const outcome = await sharePptx(current.base64, current.fileName);
-      toast.show(outcome === 'shared' ? t.studio.toast.shared : t.studio.toast.exported, 'success');
+      if (isNativeExport()) {
+        const saved = await saveExportBlob(current.fileName, base64ToBlob(current.base64, 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
+        if (!saved) return;
+        await shareSavedExport(saved, 'Share editable deck');
+        toast.show(`${t.studio.toast.shared} · ${saved.path}`, 'success');
+      } else {
+        downloadPptx(current.base64, current.fileName);
+        toast.show(t.studio.toast.exported, 'success');
+      }
     } catch (error) {
       toast.show(messageOf(error).message, 'error');
     }
@@ -126,9 +192,19 @@ export function useGeneration() {
     try {
       const current = deckRef.current;
       if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
-      const exported = await buildSafePngZip(current);
-      downloadSafePngZip(exported.base64, exported.fileName);
-      toast.show(t.studio.toast.safePngExported, 'success');
+      if (isNativeExport()) {
+        const slides = await buildPngSlides(current);
+        let folderPath = '';
+        for (const item of slides) {
+          const saved = await saveExportBlob(item.fileName, item.blob, 'slides');
+          if (saved) folderPath = saved.path.split('/').slice(0, -1).join('/');
+        }
+        toast.show(`${t.studio.toast.safePngExported} · ${folderPath || 'JH_SlideCraft/slides'}`, 'success');
+      } else {
+        const exported = await buildSafePngZip(current);
+        downloadSafePngZip(exported.base64, exported.fileName);
+        toast.show(t.studio.toast.safePngExported, 'success');
+      }
     } catch (error) {
       toast.show(messageOf(error).message, 'error');
     }
@@ -139,8 +215,15 @@ export function useGeneration() {
       const current = deckRef.current;
       if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
       const exported = await buildSafePngZip(current);
-      const outcome = await shareSafePngZip(exported.base64, exported.fileName);
-      toast.show(outcome === 'shared' ? t.studio.toast.shared : t.studio.toast.safePngExported, 'success');
+      if (isNativeExport()) {
+        const saved = await saveExportBlob(exported.fileName, base64ToBlob(exported.base64, 'application/zip'));
+        if (!saved) return;
+        await shareSavedExport(saved, 'Share PNG slides');
+        toast.show(`${t.studio.toast.shared} · ${saved.path}`, 'success');
+      } else {
+        downloadSafePngZip(exported.base64, exported.fileName);
+        toast.show(t.studio.toast.safePngExported, 'success');
+      }
     } catch (error) {
       toast.show(messageOf(error).message, 'error');
     }
@@ -160,7 +243,7 @@ export function useGeneration() {
             slideIndex === index ? recreated : slide,
           ),
         };
-        await commitDeck(nextDeck);
+        await commitDeck(materializeDeck(nextDeck));
         toast.show(t.studio.toast.slideRecreated, 'success');
       } catch (error) {
         toast.show(messageOf(error).message, 'error');
@@ -206,6 +289,8 @@ export function useGeneration() {
     pptx,
     slideBusy,
     generate,
+    cancelGeneration,
+    createBlankDeck,
     applyDeck,
     exportDeck,
     shareDeck,

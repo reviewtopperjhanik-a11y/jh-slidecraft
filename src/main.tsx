@@ -8,6 +8,7 @@ import './index.css';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui/ToastProvider';
+import { BackNavigationProvider } from './lib/back-navigation';
 import { ByokProvider } from './features/byok/ByokProvider';
 import { SettingsProvider } from './features/settings/SettingsProvider';
 import { initNativeChrome } from './lib/native';
@@ -23,7 +24,9 @@ createRoot(container).render(
       <SettingsProvider>
         <ByokProvider>
           <ToastProvider>
-            <App />
+            <BackNavigationProvider>
+              <App />
+            </BackNavigationProvider>
           </ToastProvider>
         </ByokProvider>
       </SettingsProvider>

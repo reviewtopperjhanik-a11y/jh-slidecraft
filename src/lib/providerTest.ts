@@ -82,7 +82,7 @@ export async function testProviderKey(
     };
   } catch (error) {
     if (error instanceof HttpRequestError) {
-      return { ok: false, code: error.kind };
+      return { ok: false, code: error.kind === 'cancelled' ? 'unknown' : error.kind };
     }
     return { ok: false, code: 'unknown' };
   }

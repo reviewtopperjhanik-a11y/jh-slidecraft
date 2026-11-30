@@ -1,9 +1,9 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 
 export class HttpRequestError extends Error {
-  readonly kind: 'network' | 'timeout';
+  readonly kind: 'network' | 'timeout' | 'cancelled';
 
-  constructor(kind: 'network' | 'timeout', message: string) {
+  constructor(kind: 'network' | 'timeout' | 'cancelled', message: string) {
     super(message);
     this.name = 'HttpRequestError';
     this.kind = kind;
@@ -84,12 +84,14 @@ export async function postJson<T>(
   headers: Record<string, string>,
   body: unknown,
   timeoutMs = 120_000,
+  signal?: AbortSignal,
 ): Promise<JsonResponse<T>> {
   const started = performance.now();
   // CapacitorHttp does not infer the content type from `data`. Without this
   // header Android sends the body incorrectly and Gemini reports
   // "GenerateContentRequest.contents: contents is not specified".
   const requestHeaders = { 'Content-Type': 'application/json', ...headers };
+  if (signal?.aborted) throw new HttpRequestError('cancelled', 'The request was cancelled.');
 
   if (Capacitor.isNativePlatform()) {
     try {
@@ -110,8 +112,11 @@ export async function postJson<T>(
     }
   }
 
+  if (signal?.aborted) throw new HttpRequestError('cancelled', 'The request was cancelled.');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -128,10 +133,11 @@ export async function postJson<T>(
     };
   } catch (error) {
     if ((error instanceof DOMException || error instanceof Error) && error.name === 'AbortError') {
-      throw new HttpRequestError('timeout', 'The request timed out.');
+      throw new HttpRequestError(signal?.aborted ? 'cancelled' : 'timeout', signal?.aborted ? 'The request was cancelled.' : 'The request timed out.');
     }
     throw new HttpRequestError('network', 'The network request failed.');
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     clearTimeout(timer);
   }
 }

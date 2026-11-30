@@ -10,7 +10,7 @@ import type {
 } from '@/features/studio/types';
 import { sourceText } from '@/features/studio/types';
 import { chunkText } from './api-resilience';
-import { postJson } from './http';
+import { HttpRequestError, postJson } from './http';
 
 export type GenerationStep = 'outline' | 'content' | 'polish' | 'export';
 
@@ -96,6 +96,18 @@ type ChatPart = { type: 'text'; text: string } | { type: 'image_url'; image_url:
 
 const MAX_SOURCE_CHARS = 18_000;
 const MAX_IMAGES = 3;
+const MAX_BULLETS = 12;
+
+function throwIfCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new AiGenerationError('cancelled', 'Generation cancelled.');
+}
+
+function isCancelled(error: unknown): boolean {
+  if (error instanceof AiGenerationError && error.code === 'cancelled') return true;
+  if (error instanceof HttpRequestError && error.kind === 'cancelled') return true;
+  if (error instanceof Error && error.name === 'AbortError') return true;
+  return false;
+}
 
 function asText(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback;
@@ -175,7 +187,9 @@ async function callModel(
   prompt: string,
   images: StudioImage[],
   reference?: ReferenceImage,
+  signal?: AbortSignal,
 ): Promise<string> {
+  throwIfCancelled(signal);
   const chosenImages = images.slice(0, MAX_IMAGES);
   const vision = supportsVision(credentials);
   const extras = chosenImages.length > 0 ? `\n\nAttached images:\n${imageCatalog(chosenImages)}` : '';
@@ -202,9 +216,11 @@ async function callModel(
         ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
       },
     });
-    let response = await postJson<GeminiResponse>(endpoint, {}, buildBody(true));
+    let response = await postJson<GeminiResponse>(endpoint, {}, buildBody(true), 120_000, signal);
+    throwIfCancelled(signal);
     if (response.status === 400) {
-      response = await postJson<GeminiResponse>(endpoint, {}, buildBody(false));
+      response = await postJson<GeminiResponse>(endpoint, {}, buildBody(false), 120_000, signal);
+      throwIfCancelled(signal);
     }
     if (response.status < 200 || response.status >= 300) {
       throw errorFromStatus(response.status, asText(response.data?.error?.message));
@@ -254,9 +270,11 @@ async function callModel(
     ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
   });
 
-  let response = await postJson<ChatResponse>(url, headers, buildBody(true));
+  let response = await postJson<ChatResponse>(url, headers, buildBody(true), 120_000, signal);
+  throwIfCancelled(signal);
   if (response.status === 400 && isOpenRouter) {
-    response = await postJson<ChatResponse>(url, headers, buildBody(false));
+    response = await postJson<ChatResponse>(url, headers, buildBody(false), 120_000, signal);
+    throwIfCancelled(signal);
   }
   if (response.status < 200 || response.status >= 300) {
     const detail = asText(response.data?.error?.message ?? response.data?.message);
@@ -314,16 +332,20 @@ async function jsonPass<T>(
   images: StudioImage[],
   reference: ReferenceImage | undefined,
   expectedShape: string,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const first = await callModel(credentials, prompt, images, reference);
+  throwIfCancelled(signal);
+  const first = await callModel(credentials, prompt, images, reference, signal);
   try {
     return parseJson<T>(first);
-  } catch {
+  } catch (error) {
+    if (isCancelled(error)) throw error;
     const repair = `${prompt}\n\nYour previous response was not valid JSON. Return only a valid JSON object with this shape: ${expectedShape}. Previous response:\n${first.slice(0, 4000)}`;
-    const second = await callModel(credentials, repair, images, reference);
+    const second = await callModel(credentials, repair, images, reference, signal);
     try {
       return parseJson<T>(second);
-    } catch {
+    } catch (repairError) {
+      if (isCancelled(repairError)) throw repairError;
       throw new AiGenerationError('invalid_json', 'The provider could not return valid JSON after a retry.');
     }
   }
@@ -368,7 +390,7 @@ function mergeContent(raw: RawSlide[], payload: ContentPayload, images: StudioIm
   raw.forEach((slide, index) => {
     const item = incoming[index];
     slide.title = asText(item?.title, slide.title);
-    slide.bullets = asLines(item?.bullets, 5);
+    slide.bullets = asLines(item?.bullets, MAX_BULLETS);
     slide.notes = asText(item?.notes, `Present ${slide.title}.`);
     slide.imageTags = asLines(item?.imageTags, 3).map((tag) => tag.toLowerCase());
     if (slide.imageTags.length > 0) {
@@ -405,7 +427,7 @@ function mergePolish(raw: RawSlide[], payload: PolishPayload): void {
     const item = incoming[index];
     if (!item) return;
     slide.title = asText(item.title, slide.title);
-    const bullets = asLines(item.bullets, 5);
+    const bullets = asLines(item.bullets, MAX_BULLETS);
     if (bullets.length > 0) slide.bullets = bullets;
     slide.notes = asText(item.notes, slide.notes);
     slide.type = layoutFrom(item.layout ?? slide.type);
@@ -463,7 +485,9 @@ export async function generateDeck(
   input: GenerationInput,
   credentials: AiCredentials,
   onProgress: (update: ProgressUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<GeneratedDeck> {
+  throwIfCancelled(signal);
   const count = Math.min(30, Math.max(5, input.slideCount));
   const source = chunkText(sourceText(input), MAX_SOURCE_CHARS)[0] ?? '';
   const images = input.images.slice(0, MAX_IMAGES);
@@ -498,6 +522,7 @@ If no directive, choose the most appropriate layout. Vary layouts - never use th
     images,
     input.referenceImage,
     `{"title":string,"slides":[{"title":string,"type":"${layoutTypes}"}]}`,
+    signal,
   );
   const outline = normalizeOutline(outlinePayload, count);
   onProgress({ step: 'outline', percent: 34, currentText: `${count} slides planned` });
@@ -506,8 +531,8 @@ If no directive, choose the most appropriate layout. Vary layouts - never use th
   const contentPayload = await jsonPass<ContentPayload>(
     credentials,
     `Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[], "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}. 
-Use 3 short bullets per slide and 1-2 speaker-note sentences.
-For table slides: include "tableRows" as array of string arrays (header row first).
+Include complete, rich content. Use as many bullets as the source needs (up to ${MAX_BULLETS} per slide), each concise but substantive. Include every important argument, example, number and definition from the source. Write 2-4 useful speaker-note sentences.
+For table slides: include "tableRows" as array of string arrays (header row first) with every relevant row.
 For chart slides: include "chartData" with labels, values, and label.
 For code slides: include "codeSnippet" with the code.
 imageTags must reference tags from the image catalog, or be empty.
@@ -521,6 +546,7 @@ ${source}`,
     images,
     input.referenceImage,
     '{"slides":[{"title":string,"bullets":string[],"notes":string,"imageTags":string[],"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}',
+    signal,
   );
   mergeContent(outline.raw, contentPayload, images);
   onProgress({ step: 'content', percent: 68, currentText: 'Content ready' });
@@ -529,7 +555,7 @@ ${source}`,
   const polishPayload = await jsonPass<PolishPayload>(
     credentials,
     `Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
-Tighten wording, keep 3 bullets, and set imageIndex to a valid catalog index or null.
+Tighten wording without dropping important content; keep every substantive bullet (up to ${MAX_BULLETS}), rows, values and code lines. Set imageIndex to a valid catalog index or null.
 Preserve tableRows, chartData, and codeSnippet from the draft.
 Ensure layout variety - never repeat the same advanced layout (arrow_flow, pyramid, table, chart, code) consecutively.
 ${shared}${diagramInstruction}
@@ -539,6 +565,7 @@ ${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slid
     images,
     input.referenceImage,
     `{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"${layoutTypes}","imageIndex":number|null,"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}`,
+    signal,
   );
   mergePolish(outline.raw, polishPayload);
   outline.raw.forEach((slide) => {
@@ -555,7 +582,9 @@ export async function regenerateSlide(
   input: GenerationInput,
   credentials: AiCredentials,
   onProgress?: (update: ProgressUpdate) => void,
+  signal?: AbortSignal,
 ): Promise<GeneratedSlide> {
+  throwIfCancelled(signal);
   const current = deck.slides[index];
   if (!current) throw new AiGenerationError('no_slide', 'That slide could not be found.');
   onProgress?.({ step: 'content', percent: 45, currentText: `Recreating slide ${index + 1}…` });
@@ -579,9 +608,10 @@ ${source}`,
     input.images.slice(0, MAX_IMAGES),
     input.referenceImage,
     `{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"${layoutTypes}","imageIndex":number|null,"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}`,
+    signal,
   );
   const item = payload.slides?.[0];
-  const bullets = asLines(item?.bullets, 5);
+  const bullets = asLines(item?.bullets, MAX_BULLETS);
   const raw: RawSlide = {
     title: asText(item?.title, current.title),
     type: layoutFrom(item?.layout ?? current.layout),
