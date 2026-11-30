@@ -8,9 +8,23 @@ import {
 } from 'react';
 import { DECK_THEMES } from '@/config/themes';
 import { fitScale, ensureWithinSlide, SLIDE_HEIGHT, SLIDE_WIDTH } from '@/lib/slide-geometry';
-import type { GeneratedDeck, GeneratedSlide, SlideElement } from './types';
+import { ICON_BY_ID } from './icon-library';
+import { shapeFillRule, shapePath } from './shape-geometry';
+import { elementOpacity, type GeneratedDeck, type GeneratedSlide, type SlideElement } from './types';
 
 type ColorRole = 'text' | 'fill' | 'stroke';
+
+/** Snap tolerance in slide pixels for magnetic guides. */
+const MAGNETIC_THRESHOLD = 8;
+/** Grid pitch in slide pixels. */
+const GRID_SIZE = 16;
+/** Academic safe-zone inset in slide pixels. */
+const SAFE_MARGIN = 48;
+
+export interface CanvasGuideState {
+  vertical: number[];
+  horizontal: number[];
+}
 
 export interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -21,6 +35,14 @@ export interface SlideCanvasProps {
   onSelect?: (id: string | null) => void;
   onChange?: (element: SlideElement) => void;
   onDragEnd?: (original: SlideElement, final: SlideElement) => void;
+  /** Dashed 48px academic safe-zone rectangle. */
+  showSafeGuides?: boolean;
+  /** 16px grid overlay. */
+  showGrid?: boolean;
+  /** Round dragged elements to the 16px grid. */
+  snapToGrid?: boolean;
+  /** Live centre / edge alignment lines with 8px magnetic snap. */
+  magneticGuides?: boolean;
   className?: string;
 }
 
@@ -28,21 +50,25 @@ function asCss(color: string): string {
   return color.startsWith('#') ? color : `#${color}`;
 }
 
-function shapeClip(kind: string): string | undefined {
-  switch (kind) {
-    case 'triangle':
-      return 'polygon(50% 0%, 100% 100%, 0% 100%)';
-    case 'pyramid':
-      return 'polygon(50% 0%, 100% 100%, 0% 100%)';
-    case 'arrow':
-      return 'polygon(0% 30%, 72% 30%, 72% 0%, 100% 50%, 72% 100%, 72% 70%, 0% 70%)';
-    case 'chevron':
-      return 'polygon(0% 0%, 78% 0%, 100% 50%, 78% 100%, 0% 100%, 22% 50%)';
-    case 'trapezoid':
-      return 'polygon(14% 0%, 86% 0%, 100% 100%, 0% 100%)';
-    default:
-      return undefined;
-  }
+function dashArray(style: string | undefined): string | undefined {
+  if (style === 'dashed') return '10 6';
+  if (style === 'dotted') return '2 6';
+  return undefined;
+}
+
+/** Prefixes list lines the way PowerPoint's bullet / numbering toggles do. */
+function applyListStyle(value: string, listStyle: string | undefined): string {
+  if (!listStyle || listStyle === 'none') return value;
+  let index = 0;
+  return value
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return line;
+      index += 1;
+      if (listStyle === 'bullet') return line.startsWith('•') ? line : `•  ${line}`;
+      return `${index}. ${line}`;
+    })
+    .join('\n');
 }
 
 export function SlideCanvas({
@@ -54,10 +80,15 @@ export function SlideCanvas({
   onSelect,
   onChange,
   onDragEnd,
+  showSafeGuides = false,
+  showGrid = false,
+  snapToGrid = false,
+  magneticGuides = false,
   className,
 }: SlideCanvasProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.25);
+  const [liveGuides, setLiveGuides] = useState<CanvasGuideState>({ vertical: [], horizontal: [] });
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -98,6 +129,73 @@ export function SlideCanvas({
     return '#111827';
   }
 
+  /**
+   * Magnetic snap: the dragged element's centre and edges are attracted to the
+   * slide centre (640 / 360) and to every sibling edge within 8px.
+   */
+  function snapPosition(
+    element: SlideElement,
+    rawX: number,
+    rawY: number,
+  ): { x: number; y: number; guides: CanvasGuideState } {
+    const guides: CanvasGuideState = { vertical: [], horizontal: [] };
+    let x = rawX;
+    let y = rawY;
+
+    if (snapToGrid) {
+      x = Math.round(x / GRID_SIZE) * GRID_SIZE;
+      y = Math.round(y / GRID_SIZE) * GRID_SIZE;
+    }
+
+    if (magneticGuides) {
+      const siblings = (slide.elements ?? []).filter((item) => item.id !== element.id);
+      const xTargets: Array<{ at: number; delta: number }> = [
+        { at: SLIDE_WIDTH / 2, delta: element.w / 2 },
+        { at: 0, delta: 0 },
+        { at: SLIDE_WIDTH, delta: element.w },
+      ];
+      const yTargets: Array<{ at: number; delta: number }> = [
+        { at: SLIDE_HEIGHT / 2, delta: element.h / 2 },
+        { at: 0, delta: 0 },
+        { at: SLIDE_HEIGHT, delta: element.h },
+      ];
+      siblings.forEach((sibling) => {
+        xTargets.push({ at: sibling.x, delta: 0 }, { at: sibling.x + sibling.w, delta: element.w });
+        yTargets.push({ at: sibling.y, delta: 0 }, { at: sibling.y + sibling.h, delta: element.h });
+      });
+
+      let bestX: { distance: number; value: number; at: number } | null = null;
+      xTargets.forEach((target) => {
+        const candidate = target.at - target.delta;
+        const distance = Math.abs(candidate - x);
+        if (distance <= MAGNETIC_THRESHOLD && (!bestX || distance < bestX.distance)) {
+          bestX = { distance, value: candidate, at: target.at };
+        }
+      });
+      if (bestX) {
+        const match = bestX as { distance: number; value: number; at: number };
+        x = match.value;
+        guides.vertical.push(match.at);
+      }
+
+      let bestY: { distance: number; value: number; at: number } | null = null;
+      yTargets.forEach((target) => {
+        const candidate = target.at - target.delta;
+        const distance = Math.abs(candidate - y);
+        if (distance <= MAGNETIC_THRESHOLD && (!bestY || distance < bestY.distance)) {
+          bestY = { distance, value: candidate, at: target.at };
+        }
+      });
+      if (bestY) {
+        const match = bestY as { distance: number; value: number; at: number };
+        y = match.value;
+        guides.horizontal.push(match.at);
+      }
+    }
+
+    return { x, y, guides };
+  }
+
   function startDrag(
     event: ReactPointerEvent<HTMLElement>,
     element: SlideElement,
@@ -107,6 +205,7 @@ export function SlideCanvas({
     event.preventDefault();
     event.stopPropagation();
     onSelect?.(element.id);
+    if (element.locked && mode === 'move') return;
     const startX = event.clientX;
     const startY = event.clientY;
     const origin = { x: element.x, y: element.y, w: element.w, h: element.h };
@@ -115,15 +214,21 @@ export function SlideCanvas({
     function handleMove(moveEvent: PointerEvent) {
       const dx = (moveEvent.clientX - startX) / scale;
       const dy = (moveEvent.clientY - startY) / scale;
-      const next = mode === 'move'
-        ? { ...element, x: origin.x + dx, y: origin.y + dy }
-        : { ...element, w: origin.w + dx, h: origin.h + dy };
-      latest = ensureWithinSlide(next);
+      if (mode === 'resize') {
+        const next = { ...element, w: origin.w + dx, h: origin.h + dy };
+        latest = ensureWithinSlide(next);
+        onChange?.(latest);
+        return;
+      }
+      const snapped = snapPosition(element, origin.x + dx, origin.y + dy);
+      latest = ensureWithinSlide({ ...element, x: snapped.x, y: snapped.y });
+      setLiveGuides(snapped.guides);
       onChange?.(latest);
     }
     function handleUp() {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      setLiveGuides({ vertical: [], horizontal: [] });
       if (latest !== element) onDragEnd?.(element, latest);
     }
     window.addEventListener('pointermove', handleMove);
@@ -137,9 +242,66 @@ export function SlideCanvas({
       : projectColor(background.color, 'fill');
 
   const elements = [...(slide.elements ?? [])].sort((a, b) => a.z - b.z);
+  const selectedElement = elements.find((element) => element.id === selectedId) ?? null;
+
+  function renderIcon(element: Extract<SlideElement, { type: 'icon' }>) {
+    const icon = ICON_BY_ID[element.icon];
+    const stroke = projectColor(element.color, 'stroke');
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        width="100%"
+        height="100%"
+        fill="none"
+        stroke={stroke}
+        strokeWidth={element.strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        style={{ display: 'block', overflow: 'visible' }}
+      >
+        {icon
+          ? icon.node.map(([tag, attrs], index) => {
+              const { key: _key, ...rest } = attrs as Record<string, unknown>;
+              const Tag = tag as 'path';
+              return <Tag key={index} {...(rest as Record<string, string | number>)} />;
+            })
+          : <rect x="2" y="2" width="20" height="20" rx="4" />}
+      </svg>
+    );
+  }
+
+  function renderShapeSvg(element: Extract<SlideElement, { type: 'shape' }>) {
+    const isLine = element.shape === 'line';
+    const fill = isLine ? 'none' : projectColor(element.fill, 'fill');
+    const stroke = projectColor(element.stroke, 'stroke');
+    const strokeWidth = Math.max(0, element.strokeWidth);
+    return (
+      <svg
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        width="100%"
+        height="100%"
+        aria-hidden="true"
+        style={{ display: 'block', overflow: 'visible' }}
+      >
+        <path
+          d={shapePath(element.shape)}
+          fill={fill}
+          fillRule={shapeFillRule(element.shape)}
+          stroke={strokeWidth > 0 || isLine ? stroke : 'none'}
+          strokeWidth={isLine ? Math.max(1, strokeWidth || 1) : strokeWidth}
+          strokeDasharray={dashArray(element.borderStyle)}
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    );
+  }
 
   function renderElement(element: SlideElement) {
     const selected = interactive && selectedId === element.id;
+    const opacity = elementOpacity(element) / 100;
     const base: CSSProperties = {
       position: 'absolute',
       left: element.x,
@@ -147,24 +309,36 @@ export function SlideCanvas({
       width: element.w,
       height: element.h,
       zIndex: element.z + 1,
+      opacity,
+      transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined,
       outline: selected ? '3px solid #6366F1' : undefined,
       outlineOffset: 2,
       touchAction: interactive ? 'none' : undefined,
-      cursor: interactive ? 'move' : undefined,
+      cursor: interactive ? (element.locked ? 'not-allowed' : 'move') : undefined,
+      boxShadow: 'shadow' in element && element.shadow ? '0 8px 24px rgba(15, 23, 42, 0.28)' : undefined,
     };
 
     if (element.type === 'text') {
+      const listText = applyListStyle(element.text, element.listStyle);
+      const justify =
+        element.valign === 'middle' ? 'center' : element.valign === 'bottom' ? 'flex-end' : 'flex-start';
       return (
         <div
           key={element.id}
           style={{
             ...base,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: justify,
+            background: element.backgroundColor || undefined,
+            padding: element.padding ?? 0,
             fontFamily: element.fontFamily,
             fontSize: element.fontSize,
             fontWeight: element.bold ? 700 : 400,
             fontStyle: element.italic ? 'italic' : 'normal',
             textDecoration: element.underline ? 'underline' : undefined,
             textAlign: element.align,
+            letterSpacing: element.letterSpacing ? `${element.letterSpacing}px` : undefined,
             lineHeight: element.lineHeight,
             color: projectColor(element.color, 'text'),
             whiteSpace: 'pre-wrap',
@@ -173,38 +347,59 @@ export function SlideCanvas({
           }}
           onPointerDown={(event) => startDrag(event, element, 'move')}
         >
-          {element.text}
+          {listText}
         </div>
       );
     }
 
     if (element.type === 'shape') {
-      const clip = shapeClip(element.shape);
       const isLine = element.shape === 'line';
       return (
         <div
           key={element.id}
           style={{
             ...base,
-            background: isLine
-              ? projectColor(element.stroke, 'stroke')
-              : projectColor(element.fill, 'fill'),
-            border: clip || isLine ? undefined : `${Math.max(1, element.strokeWidth)}px solid ${projectColor(element.stroke, 'stroke')}`,
-            clipPath: clip,
-            borderRadius: element.shape === 'roundRect' ? 18 : element.shape === 'ellipse' ? '50%' : 8,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             padding: 12,
             textAlign: 'center',
-            color: projectColor(element.textColor, 'text'),
-            fontSize: element.textSize,
-            fontWeight: 700,
-            overflow: 'hidden',
+            overflow: 'visible',
           }}
           onPointerDown={(event) => startDrag(event, element, 'move')}
         >
-          {isLine ? null : element.text}
+          {renderShapeSvg(element)}
+          {!isLine && element.text ? (
+            <span
+              style={{
+                position: 'absolute',
+                inset: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: projectColor(element.textColor, 'text'),
+                fontSize: element.textSize,
+                fontWeight: 700,
+                lineHeight: 1.2,
+                wordBreak: 'break-word',
+                pointerEvents: 'none',
+              }}
+            >
+              {element.text}
+            </span>
+          ) : null}
+        </div>
+      );
+    }
+
+    if (element.type === 'icon') {
+      return (
+        <div
+          key={element.id}
+          style={{ ...base, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onPointerDown={(event) => startDrag(event, element, 'move')}
+        >
+          {renderIcon(element)}
         </div>
       );
     }
@@ -218,8 +413,11 @@ export function SlideCanvas({
           draggable={false}
           style={{
             ...base,
-            objectFit: element.fit,
-            borderRadius: element.radius,
+            objectFit: element.objectFit,
+            borderRadius: element.borderRadius,
+            border: element.borderStyle
+              ? `${Math.max(1, element.strokeWidth ?? 1)}px ${element.borderStyle} ${projectColor(element.stroke ?? '#000000', 'stroke')}`
+              : undefined,
           }}
           onPointerDown={(event) => startDrag(event, element, 'move')}
         />
@@ -328,6 +526,15 @@ export function SlideCanvas({
     );
   }
 
+  const gridLines: number[] = [];
+  if (showGrid) {
+    for (let x = GRID_SIZE; x < SLIDE_WIDTH; x += GRID_SIZE) gridLines.push(x);
+  }
+  const gridRows: number[] = [];
+  if (showGrid) {
+    for (let y = GRID_SIZE; y < SLIDE_HEIGHT; y += GRID_SIZE) gridRows.push(y);
+  }
+
   return (
     <div ref={frameRef} className={`flex size-full items-center justify-center overflow-hidden ${className ?? ''}`}>
       <div style={{ width: SLIDE_WIDTH * scale, height: SLIDE_HEIGHT * scale, position: 'relative' }}>
@@ -350,26 +557,75 @@ export function SlideCanvas({
           }}
         >
           {elements.map(renderElement)}
-          {interactive && selectedId ? (
+
+          {interactive && showGrid ? (
+            <svg
+              viewBox={`0 0 ${SLIDE_WIDTH} ${SLIDE_HEIGHT}`}
+              width={SLIDE_WIDTH}
+              height={SLIDE_HEIGHT}
+              aria-hidden="true"
+              style={{ position: 'absolute', inset: 0, zIndex: 500, pointerEvents: 'none' }}
+            >
+              {gridLines.map((x) => (
+                <line key={`v${x}`} x1={x} y1={0} x2={x} y2={SLIDE_HEIGHT} stroke="#6366F1" strokeOpacity={0.16} strokeWidth={1} />
+              ))}
+              {gridRows.map((y) => (
+                <line key={`h${y}`} x1={0} y1={y} x2={SLIDE_WIDTH} y2={y} stroke="#6366F1" strokeOpacity={0.16} strokeWidth={1} />
+              ))}
+            </svg>
+          ) : null}
+
+          {interactive && showSafeGuides ? (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                left: SAFE_MARGIN,
+                top: SAFE_MARGIN,
+                width: SLIDE_WIDTH - SAFE_MARGIN * 2,
+                height: SLIDE_HEIGHT - SAFE_MARGIN * 2,
+                border: '2px dashed #F59E0B',
+                zIndex: 520,
+                pointerEvents: 'none',
+              }}
+            />
+          ) : null}
+
+          {interactive && (liveGuides.vertical.length > 0 || liveGuides.horizontal.length > 0) ? (
+            <svg
+              viewBox={`0 0 ${SLIDE_WIDTH} ${SLIDE_HEIGHT}`}
+              width={SLIDE_WIDTH}
+              height={SLIDE_HEIGHT}
+              aria-hidden="true"
+              style={{ position: 'absolute', inset: 0, zIndex: 540, pointerEvents: 'none' }}
+            >
+              {liveGuides.vertical.map((x) => (
+                <line key={`mv${x}`} x1={x} y1={0} x2={x} y2={SLIDE_HEIGHT} stroke="#EC4899" strokeWidth={2} strokeDasharray="8 6" />
+              ))}
+              {liveGuides.horizontal.map((y) => (
+                <line key={`mh${y}`} x1={0} y1={y} x2={SLIDE_WIDTH} y2={y} stroke="#EC4899" strokeWidth={2} strokeDasharray="8 6" />
+              ))}
+            </svg>
+          ) : null}
+
+          {interactive && selectedElement ? (
             <div
               role="button"
               aria-label="Resize element"
-              onPointerDown={(event) => {
-                const selected = elements.find((element) => element.id === selectedId);
-                if (selected) startDrag(event, selected, 'resize');
-              }}
+              onPointerDown={(event) => startDrag(event, selectedElement, 'resize')}
               style={{
                 position: 'absolute',
-                left: (elements.find((element) => element.id === selectedId)?.x ?? 0) + (elements.find((element) => element.id === selectedId)?.w ?? 0) - 10,
-                top: (elements.find((element) => element.id === selectedId)?.y ?? 0) + (elements.find((element) => element.id === selectedId)?.h ?? 0) - 10,
+                left: selectedElement.x + selectedElement.w - 10,
+                top: selectedElement.y + selectedElement.h - 10,
                 width: 22,
                 height: 22,
                 borderRadius: 6,
                 background: '#6366F1',
                 border: '3px solid #FFFFFF',
-                zIndex: 200,
+                zIndex: 600,
                 touchAction: 'none',
                 cursor: 'nwse-resize',
+                display: selectedElement.locked ? 'none' : undefined,
               }}
             />
           ) : null}

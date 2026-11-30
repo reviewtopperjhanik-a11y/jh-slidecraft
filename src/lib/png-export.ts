@@ -6,12 +6,16 @@ import type {
   ChartSlideElement,
   GeneratedDeck,
   GeneratedSlide,
+  IconSlideElement,
   ImageSlideElement,
   ShapeSlideElement,
   SlideElement,
   TableSlideElement,
   TextSlideElement,
 } from '@/features/studio/types';
+import { elementOpacity } from '@/features/studio/types';
+import { iconToSvgDataUri, ICON_BY_ID } from '@/features/studio/icon-library';
+import { paintShape } from '@/features/studio/shape-geometry';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from './slide-geometry';
 
 const CANVAS_W = SLIDE_WIDTH;
@@ -35,6 +39,21 @@ function color(value: string): string {
 
 function fontStack(family: string): string {
   return family.split(',')[0].replace(/["']/g, '').trim() || 'Manrope';
+}
+
+/** Mirrors SlideCanvas's list bullet / numbering behaviour. */
+function applyListStyle(value: string, listStyle: string | undefined): string {
+  if (!listStyle || listStyle === 'none') return value;
+  let index = 0;
+  return value
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return line;
+      index += 1;
+      if (listStyle === 'bullet') return line.startsWith('•') ? line : `•  ${line}`;
+      return `${index}. ${line}`;
+    })
+    .join('\n');
 }
 
 function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
@@ -97,81 +116,89 @@ function drawBackground(ctx: Ctx, slide: GeneratedSlide, deck: GeneratedDeck): v
 
 function drawText(ctx: Ctx, element: TextSlideElement): void {
   const size = Math.max(6, element.fontSize);
+  const padding = element.padding ?? 0;
+  const boxX = element.x + padding;
+  const boxY = element.y + padding;
+  const boxW = Math.max(8, element.w - padding * 2);
+  const boxH = Math.max(8, element.h - padding * 2);
+
+  if (element.backgroundColor) {
+    ctx.fillStyle = color(element.backgroundColor);
+    ctx.fillRect(element.x, element.y, element.w, element.h);
+  }
+
+  const letterSpacing = element.letterSpacing ?? 0;
+  const supportsSpacing = 'letterSpacing' in ctx;
+  if (supportsSpacing) {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${letterSpacing}px`;
+  }
+
   ctx.font = `${element.italic ? 'italic ' : ''}${element.bold ? 'bold ' : ''}${size}px ${fontStack(element.fontFamily)}`;
   ctx.fillStyle = color(element.color);
   ctx.textAlign = element.align;
   ctx.textBaseline = 'top';
-  const anchorX = element.align === 'center' ? element.x + element.w / 2 : element.align === 'right' ? element.x + element.w : element.x;
+  const anchorX = element.align === 'center' ? boxX + boxW / 2 : element.align === 'right' ? boxX + boxW : boxX;
   const lineHeight = size * element.lineHeight;
-  const maxLines = Math.max(1, Math.floor(element.h / lineHeight));
-  const lines = wrapLines(ctx, element.text, element.w, maxLines);
+  const maxLines = Math.max(1, Math.floor(boxH / lineHeight));
+  const value = applyListStyle(element.text, element.listStyle);
+  const lines = wrapLines(ctx, value, boxW, maxLines);
+
+  const blockHeight = lines.length * lineHeight;
+  const startY =
+    element.valign === 'middle'
+      ? boxY + Math.max(0, (boxH - blockHeight) / 2)
+      : element.valign === 'bottom'
+        ? boxY + Math.max(0, boxH - blockHeight)
+        : boxY;
+
   lines.forEach((line, index) => {
-    const y = element.y + index * lineHeight;
-    ctx.fillText(line, anchorX, y, element.w);
+    const y = startY + index * lineHeight;
+    ctx.fillText(line, anchorX, y, boxW);
     if (element.underline) {
       const width = ctx.measureText(line).width;
       const startX = element.align === 'center' ? anchorX - width / 2 : element.align === 'right' ? anchorX - width : anchorX;
       ctx.fillRect(startX, y + size + 2, width, Math.max(1, size / 20));
     }
   });
+
+  if (supportsSpacing) {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px';
+  }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 }
 
-function shapePath(ctx: Ctx, element: ShapeSlideElement): void {
-  const { x, y, w, h, shape } = element;
-  ctx.beginPath();
-  if (shape === 'ellipse') {
-    ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
-  } else if (shape === 'arrow' || shape === 'chevron') {
-    const notch = Math.min(w * 0.22, h * 0.5);
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + w - notch, y);
-    ctx.lineTo(x + w, y + h / 2);
-    ctx.lineTo(x + w - notch, y + h);
-    ctx.lineTo(x, y + h);
-    if (shape === 'arrow') ctx.lineTo(x + notch, y + h / 2);
-    ctx.closePath();
-  } else if (shape === 'triangle' || shape === 'pyramid') {
-    ctx.moveTo(x + w / 2, y);
-    ctx.lineTo(x + w, y + h);
-    ctx.lineTo(x, y + h);
-    ctx.closePath();
-  } else if (shape === 'trapezoid') {
-    ctx.moveTo(x + w * 0.2, y);
-    ctx.lineTo(x + w * 0.8, y);
-    ctx.lineTo(x + w, y + h);
-    ctx.lineTo(x, y + h);
-    ctx.closePath();
-  } else if (shape === 'roundRect') {
-    ctx.roundRect(x, y, w, h, Math.min(28, h / 4));
-  } else {
-    ctx.rect(x, y, w, h);
-  }
-}
-
 async function drawShape(ctx: Ctx, element: ShapeSlideElement): Promise<void> {
   const isLine = element.shape === 'line';
-  ctx.save();
-  if (isLine) {
-    ctx.strokeStyle = color(element.stroke);
-    ctx.lineWidth = Math.max(1, element.strokeWidth);
-    ctx.beginPath();
-    ctx.moveTo(element.x, element.y + element.h / 2);
-    ctx.lineTo(element.x + element.w, element.y + element.h / 2);
-    ctx.stroke();
+  if (element.shadow && !isLine) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    paintShape(ctx, {
+      kind: element.shape,
+      x: element.x,
+      y: element.y,
+      w: element.w,
+      h: element.h,
+      fill: color(element.fill),
+    });
     ctx.restore();
-    return;
   }
-  shapePath(ctx, element);
-  ctx.fillStyle = color(element.fill);
-  ctx.fill();
-  if (element.strokeWidth > 0) {
-    ctx.strokeStyle = color(element.stroke);
-    ctx.lineWidth = element.strokeWidth;
-    ctx.stroke();
-  }
-  if (element.text) {
+
+  paintShape(ctx, {
+    kind: element.shape,
+    x: element.x,
+    y: element.y,
+    w: element.w,
+    h: element.h,
+    fill: isLine ? undefined : color(element.fill),
+    stroke: color(element.stroke),
+    strokeWidth: isLine ? Math.max(1, element.strokeWidth || 1) : element.strokeWidth,
+    dash: element.borderStyle,
+  });
+
+  if (element.text && !isLine) {
     ctx.fillStyle = color(element.textColor);
     ctx.font = `bold ${Math.max(6, element.textSize)}px Manrope, sans-serif`;
     ctx.textAlign = 'center';
@@ -183,16 +210,20 @@ async function drawShape(ctx: Ctx, element: ShapeSlideElement): Promise<void> {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
   }
-  ctx.restore();
 }
 
 async function drawImage(ctx: Ctx, element: ImageSlideElement): Promise<void> {
   const image = await loadImage(element.src);
   if (!image) return;
   ctx.save();
-  roundRect(ctx, element.x, element.y, element.w, element.h, Math.max(0, element.radius));
+  if (element.shadow) {
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+  }
+  roundRect(ctx, element.x, element.y, element.w, element.h, Math.max(0, element.borderRadius));
   ctx.clip();
-  if (element.fit === 'cover') {
+  if (element.objectFit === 'cover') {
     const scale = Math.max(element.w / image.width, element.h / image.height);
     const drawW = image.width * scale;
     const drawH = image.height * scale;
@@ -204,6 +235,39 @@ async function drawImage(ctx: Ctx, element: ImageSlideElement): Promise<void> {
     ctx.drawImage(image, element.x + (element.w - drawW) / 2, element.y + (element.h - drawH) / 2, drawW, drawH);
   }
   ctx.restore();
+
+  if (element.borderStyle) {
+    ctx.save();
+    ctx.strokeStyle = color(element.stroke ?? '#0F172A');
+    ctx.lineWidth = Math.max(1, element.strokeWidth ?? 1);
+    if (element.borderStyle === 'dashed') ctx.setLineDash([10, 6]);
+    else if (element.borderStyle === 'dotted') ctx.setLineDash([2, 6]);
+    roundRect(ctx, element.x, element.y, element.w, element.h, Math.max(0, element.borderRadius));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+}
+
+/**
+ * Icons are rasterised from the same SVG string the editor renders, so the
+ * exported PNG is pixel-identical to the canvas.
+ */
+async function drawIcon(ctx: Ctx, element: IconSlideElement): Promise<void> {
+  const icon = ICON_BY_ID[element.icon];
+  if (!icon) return;
+  const svg = iconToSvgDataUri(icon, {
+    size: 512,
+    color: color(element.color),
+    strokeWidth: element.strokeWidth,
+  });
+  const image = await loadImage(svg);
+  if (!image) return;
+  // Match the SVG's default `xMidYMid meet` behaviour: fit, then centre.
+  const scale = Math.min(element.w / 512, element.h / 512);
+  const drawW = 512 * scale;
+  const drawH = 512 * scale;
+  ctx.drawImage(image, element.x + (element.w - drawW) / 2, element.y + (element.h - drawH) / 2, drawW, drawH);
 }
 
 function drawTable(ctx: Ctx, element: TableSlideElement, deck: GeneratedDeck): void {
@@ -329,6 +393,16 @@ export async function renderSlideCanvas(
   drawBackground(ctx, slide, deck);
   const elements = [...(slide.elements ?? [])].sort((a, b) => a.z - b.z);
   for (const element of elements as SlideElement[]) {
+    const opacity = elementOpacity(element) / 100;
+    ctx.save();
+    ctx.globalAlpha *= opacity;
+    if (element.rotation) {
+      const cx = element.x + element.w / 2;
+      const cy = element.y + element.h / 2;
+      ctx.translate(cx, cy);
+      ctx.rotate((element.rotation * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
     switch (element.type) {
       case 'text':
         drawText(ctx, element);
@@ -339,6 +413,9 @@ export async function renderSlideCanvas(
       case 'image':
         await drawImage(ctx, element);
         break;
+      case 'icon':
+        await drawIcon(ctx, element);
+        break;
       case 'table':
         drawTable(ctx, element, deck);
         break;
@@ -348,6 +425,7 @@ export async function renderSlideCanvas(
       default:
         break;
     }
+    ctx.restore();
   }
   return canvas;
 }

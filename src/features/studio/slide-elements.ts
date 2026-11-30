@@ -6,7 +6,9 @@ import {
   type ChartSlideElement,
   type GeneratedDeck,
   type GeneratedSlide,
+  type IconSlideElement,
   type ImageSlideElement,
+  type LayoutPreset,
   type ShapeKind,
   type ShapeSlideElement,
   type SlideElement,
@@ -125,8 +127,23 @@ function image(src: string, x: number, y: number, w: number, h: number): ImageSl
     h,
     z: 0,
     src,
-    fit: 'cover',
-    radius: 14,
+    objectFit: 'cover',
+    borderRadius: 14,
+  };
+}
+
+function icon(iconId: string, x: number, y: number, size: number, p: Palette): IconSlideElement {
+  return {
+    id: newSlideElementId(),
+    type: 'icon',
+    x,
+    y,
+    w: size,
+    h: size,
+    z: 0,
+    icon: iconId,
+    color: p.accent,
+    strokeWidth: 2,
   };
 }
 
@@ -482,6 +499,163 @@ export function buildElementsForSlide(slide: GeneratedSlide, deck: GeneratedDeck
   return withZ(elements);
 }
 
+/**
+ * Builds a fresh element set for one of the Apply Layout drawer presets.
+ * Existing slide copy (title / bullets) is reused so applying a layout never
+ * destroys the presenter's content.
+ */
+export function buildLayoutPresetElements(
+  slide: GeneratedSlide,
+  preset: LayoutPreset,
+  deck: GeneratedDeck,
+): SlideElement[] {
+  const p = palette(deck);
+  const bullets = bulletLines(slide);
+  const title = slide.title || 'Slide title';
+
+  const heading = (fontSize = 46, y = 100, h = 120): TextSlideElement =>
+    text(title, 68, y, 1144, h, p, {
+      fontSize: autoFontSize(title, fontSize, 1144, h),
+      bold: true,
+      lineHeight: 1.12,
+    });
+
+  switch (preset) {
+    case 'blank':
+      return [];
+
+    case 'title':
+      return withZ(buildTitleElements({ ...slide, title, bullets }, p));
+
+    case 'twoColumn': {
+      const left = bullets.slice(0, Math.ceil(bullets.length / 2));
+      const right = bullets.slice(Math.ceil(bullets.length / 2));
+      const render = (lines: string[], x: number): SlideElement =>
+        text(lines.map((line) => `•  ${line}`).join('\n') || 'Add a point', x, 280, 540, 340, p, {
+          fontSize: 27,
+          lineHeight: 1.4,
+        });
+      return withZ([
+        shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+        heading(),
+        render(left, 68),
+        render(right, 672),
+        shape('rect', 640, 260, 2, 380, p, { fill: p.muted, stroke: p.muted, strokeWidth: 0 }),
+      ]);
+    }
+
+    case 'comparison': {
+      const half = Math.ceil(bullets.length / 2);
+      const column = (label: string, lines: string[], x: number): SlideElement[] => [
+        shape('roundRect', x, 250, 540, 56, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+        text(label, x + 16, 258, 508, 42, p, {
+          fontSize: 24,
+          bold: true,
+          align: 'center',
+          color: '#FFFFFF',
+          lineHeight: 1.2,
+        }),
+        shape('roundRect', x, 320, 540, 300, p, {
+          fill: p.surface,
+          stroke: p.muted,
+          strokeWidth: 1,
+          borderStyle: 'dashed',
+        }),
+        text(lines.map((line) => `•  ${line}`).join('\n') || 'Add a point', x + 24, 344, 492, 252, p, {
+          fontSize: 24,
+          lineHeight: 1.4,
+        }),
+      ];
+      return withZ([
+        shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+        heading(44, 90, 110),
+        ...column('Option A', bullets.slice(0, half), 68),
+        ...column('Option B', bullets.slice(half), 672),
+      ]);
+    }
+
+    case 'kpi': {
+      const primary = bullets[0] ?? '87%';
+      const rest = bullets.slice(1, 4);
+      return withZ([
+        shape('rect', 0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, p, { fill: p.background, stroke: p.background, strokeWidth: 0 }),
+        text(title, 68, 70, 1144, 90, p, {
+          fontSize: autoFontSize(title, 42, 1144, 90),
+          bold: true,
+          align: 'center',
+        }),
+        shape('roundRect', 340, 210, 600, 260, p, {
+          fill: p.accentSoft,
+          stroke: p.accent,
+          strokeWidth: 2,
+        }),
+        text(primary, 370, 250, 540, 130, p, {
+          fontSize: autoFontSize(primary, 96, 540, 130),
+          bold: true,
+          align: 'center',
+          color: p.accent,
+          lineHeight: 1,
+        }),
+        text(rest.join('  ·  '), 370, 396, 540, 56, p, {
+          fontSize: 24,
+          align: 'center',
+          color: p.muted,
+          lineHeight: 1.3,
+        }),
+        text(`${slide.id} / ${slide.id}`, 1070, 662, 140, 30, p, {
+          fontSize: 15,
+          align: 'right',
+          color: p.muted,
+        }),
+      ]);
+    }
+
+    case 'timeline': {
+      const steps = bullets.slice(0, 5);
+      const elements: SlideElement[] = [
+        shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+        heading(44, 90, 110),
+        shape('rect', 120, 400, 1040, 4, p, { fill: p.muted, stroke: p.muted, strokeWidth: 0 }),
+      ];
+      const count = Math.max(1, steps.length);
+      steps.forEach((step, index) => {
+        const cx = 120 + ((index + 0.5) * 1040) / count;
+        elements.push(
+          shape('ellipse', cx - 18, 384, 36, 36, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+          text(`Step ${index + 1}`, cx - 90, 320, 180, 40, p, {
+            fontSize: 20,
+            bold: true,
+            align: 'center',
+            color: p.accent,
+            lineHeight: 1.2,
+          }),
+          text(step, cx - 95, 444, 190, 140, p, {
+            fontSize: 21,
+            align: 'center',
+            lineHeight: 1.35,
+          }),
+        );
+      });
+      return withZ(elements);
+    }
+
+    case 'arrowFlow':
+      return withZ(buildArrowFlowElements({ ...slide, title, bullets }, p));
+
+    case 'pyramid':
+      return withZ(buildPyramidElements({ ...slide, title, bullets }, p));
+
+    case 'table':
+      return withZ(buildTableElements({ ...slide, title, bullets }, p));
+
+    case 'chart':
+      return withZ(buildChartElements({ ...slide, title, bullets }, p));
+
+    default:
+      return withZ(buildContentElements({ ...slide, title, bullets }, p));
+  }
+}
+
 export function materializeDeck(deck: GeneratedDeck): GeneratedDeck {
   const theme = DECK_THEMES[deck.theme] ?? DECK_THEMES.editorial;
   return {
@@ -545,6 +719,11 @@ export function createShapeElement(deck: GeneratedDeck, kind: ShapeKind): ShapeS
 
 export function createImageElement(src: string): ImageSlideElement {
   return image(src, clamp(440, 0, SLIDE_WIDTH - 360), clamp(220, 0, SLIDE_HEIGHT - 260), 360, 240);
+}
+
+export function createIconElement(deck: GeneratedDeck, iconId: string): IconSlideElement {
+  const p = palette(deck);
+  return icon(iconId, clamp(560, 0, SLIDE_WIDTH - 160), clamp(300, 0, SLIDE_HEIGHT - 160), 160, p);
 }
 
 export function createTableElement(deck: GeneratedDeck, rows: number, columns: number): TableSlideElement {

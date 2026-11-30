@@ -2,8 +2,25 @@ import { ChevronLeft, ChevronRight, StickyNote, X } from 'lucide-react';
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { IconButton } from '@/components/ui/IconButton';
 import { useI18n } from '@/i18n/useI18n';
-import type { GeneratedDeck } from './types';
+import type { GeneratedDeck, SlideTransition } from './types';
 import { SlideCanvas } from './SlideCanvas';
+
+/** Keyframes injected once per slideshow so transitions work without a CSS build step. */
+const TRANSITION_STYLES = `
+@keyframes jhFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes jhSlideIn { from { opacity: 0; transform: translateX(72px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes jhZoomIn { from { opacity: 0; transform: scale(0.84); } to { opacity: 1; transform: scale(1); } }
+.jh-anim-fade { animation: jhFadeIn 0.45s ease both; }
+.jh-anim-slide { animation: jhSlideIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.jh-anim-zoom { animation: jhZoomIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+`;
+
+const ANIMATION_CLASS: Record<SlideTransition, string> = {
+  none: '',
+  fade: 'jh-anim-fade',
+  slide: 'jh-anim-slide',
+  zoom: 'jh-anim-zoom',
+};
 
 export interface SlideshowProps {
   deck: GeneratedDeck;
@@ -15,9 +32,19 @@ export function Slideshow({ deck, initialIndex, onExit }: SlideshowProps) {
   const { t } = useI18n();
   const [index, setIndex] = useState(() => Math.min(Math.max(0, initialIndex), deck.slides.length - 1));
   const [notesOpen, setNotesOpen] = useState(false);
+  const [enterKey, setEnterKey] = useState(0);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const shownIndex = useRef(index);
 
   const slide = deck.slides[index];
+
+  // Re-trigger the entrance animation whenever the visible slide changes.
+  useEffect(() => {
+    if (shownIndex.current !== index) {
+      shownIndex.current = index;
+      setEnterKey((value) => value + 1);
+    }
+  }, [index]);
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -87,7 +114,10 @@ export function Slideshow({ deck, initialIndex, onExit }: SlideshowProps) {
 
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-2 sm:px-6 sm:pb-6">
         {slide ? (
-          <div className="size-full max-w-[1600px]">
+          <style>{TRANSITION_STYLES}</style>
+        ) : null}
+        {slide ? (
+          <div key={enterKey} className={`size-full max-w-[1600px] ${ANIMATION_CLASS[slide.transition ?? 'none']}`}>
             <SlideCanvas slide={slide} deck={deck} />
           </div>
         ) : null}

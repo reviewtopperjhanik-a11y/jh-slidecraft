@@ -42,12 +42,12 @@ export async function buildPptx(deck: GeneratedDeck): Promise<PptxResult> {
     bodyFontFace: fontFor(deck.language),
   };
 
-  deck.slides.forEach((slide, index) => {
+  for (const [index, slide] of deck.slides.entries()) {
     // Explicit elements are the single source of truth: preview, editor and
     // export all read the same model, so manual edits survive faithfully.
     if (slide.elements?.length) {
-      addElementsSlide(pptx, slide, deck);
-      return;
+      await addElementsSlide(pptx, slide, deck);
+      continue;
     }
 
     const isFirstSlide = index === 0;
@@ -71,7 +71,7 @@ export async function buildPptx(deck: GeneratedDeck): Promise<PptxResult> {
     } else {
       addContentSlide(pptx, slide, deck.theme, deck.language, index, deck.slides.length);
     }
-  });
+  }
 
   const base64 = (await pptx.write({ outputType: 'base64' })) as string;
   return {

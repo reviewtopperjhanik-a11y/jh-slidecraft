@@ -9,22 +9,31 @@ import {
   Bold,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Copy,
+  Frame,
+  Grid3x3,
   ImagePlus,
   Italic,
   Layers,
+  LayoutTemplate,
+  Lock,
+  Magnet,
   Minus,
+  Paintbrush,
+  Play,
   Plus,
   Redo2,
   Save,
   Shapes,
+  Sticker,
   Trash2,
   Type,
   Underline,
   Undo2,
   X,
 } from 'lucide-react';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { SelectField } from '@/components/ui/SelectField';
@@ -32,9 +41,13 @@ import { useToast } from '@/components/ui/useToast';
 import { useI18n } from '@/i18n/useI18n';
 import { blobToBase64, compressImage } from '@/lib/image-compression';
 import { ensureWithinSlide, SLIDE_HEIGHT, SLIDE_WIDTH } from '@/lib/slide-geometry';
+import { ICON_CATEGORIES, ICON_CATEGORY_ORDER, type IconCategory } from './icon-library';
+import { SHAPE_CATEGORIES, SHAPE_CATEGORY_ORDER, shapeFillRule, shapePath } from './shape-geometry';
 import {
   blankSlide,
+  buildLayoutPresetElements,
   createChartElement,
+  createIconElement,
   createImageElement,
   createShapeElement,
   createTableElement,
@@ -42,17 +55,23 @@ import {
 } from './slide-elements';
 import { SlideCanvas } from './SlideCanvas';
 import {
+  FONT_OPTIONS,
   newSlideElementId,
   type ChartKind,
   type ChartSlideElement,
   type GeneratedDeck,
   type GeneratedSlide,
-  type ShapeKind,
+  type IconSlideElement,
+  type ImageSlideElement,
+  type LayoutPreset,
   type ShapeSlideElement,
   type SlideElement,
+  type SlideTransition,
   type TableSlideElement,
   type TextAlign,
+  type TextListStyle,
   type TextSlideElement,
+  type VerticalAlign,
 } from './types';
 
 export interface EditorPageProps {
@@ -63,7 +82,18 @@ export interface EditorPageProps {
   onExit: () => void;
 }
 
-type Panel = 'add' | 'format' | 'background' | null;
+type Panel = 'add' | 'icons' | 'format' | 'background' | 'layout' | 'transition' | null;
+
+/** Style properties copied by the Format Painter, per element type. */
+const STYLE_KEYS: Record<SlideElement['type'], string[]> = {
+  text: ['fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'align', 'color', 'lineHeight', 'listStyle', 'valign', 'padding', 'letterSpacing', 'backgroundColor'],
+  shape: ['fill', 'stroke', 'strokeWidth', 'textColor', 'textSize', 'borderStyle', 'shadow'],
+  image: ['objectFit', 'borderRadius', 'borderStyle', 'stroke', 'strokeWidth', 'shadow'],
+  icon: ['color', 'strokeWidth', 'shadow'],
+  table: ['fontSize', 'borderColor', 'headerRow'],
+  chart: ['colors'],
+};
+const BASE_STYLE_KEYS = ['opacity', 'rotation', 'locked'];
 
 export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }: EditorPageProps) {
   const { t } = useI18n();
@@ -78,6 +108,9 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
   const [chartLabels, setChartLabels] = useState('Q1\nQ2\nQ3\nQ4');
   const [chartValues, setChartValues] = useState('42\n58\n65\n80');
   const [chartKind, setChartKind] = useState<ChartKind>('bar');
+  const [iconCategory, setIconCategory] = useState<IconCategory>('business');
+  const [guides, setGuides] = useState({ safe: false, grid: false, snap: false, magnetic: false });
+  const [styleBuffer, setStyleBuffer] = useState<{ type: SlideElement['type']; props: Record<string, unknown> } | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const dragSnapshot = useRef<GeneratedDeck | null>(null);
 
@@ -157,7 +190,7 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
   function duplicateElement() {
     if (!selected) return;
     const maxZ = Math.max(0, ...(slide.elements ?? []).map((item) => item.z));
-    addElement({ ...selected, id: newSlideElementId(), x: selected.x + 24, y: selected.y + 24, z: maxZ + 1 });
+    addElement({ ...structuredClone(selected), id: newSlideElementId(), x: selected.x + 24, y: selected.y + 24, z: maxZ + 1 });
   }
 
   function deleteElement() {
@@ -196,6 +229,34 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
     updateElement(ensureWithinSlide({ ...selected, x, y }));
   }
 
+  // --- Format painter ---------------------------------------------------
+  function copyStyle() {
+    if (!selected) return;
+    const keys = [...BASE_STYLE_KEYS, ...(STYLE_KEYS[selected.type] ?? [])];
+    const props: Record<string, unknown> = {};
+    keys.forEach((key) => {
+      props[key] = (selected as unknown as Record<string, unknown>)[key];
+    });
+    setStyleBuffer({ type: selected.type, props });
+    toast.show(t.studio.toast.styleCopied, 'success');
+  }
+
+  function pasteStyle() {
+    if (!selected || !styleBuffer) return;
+    // Cross-type pastes only transfer the shared base properties.
+    const keys =
+      styleBuffer.type === selected.type
+        ? [...BASE_STYLE_KEYS, ...(STYLE_KEYS[selected.type] ?? [])]
+        : BASE_STYLE_KEYS;
+    const patch: Record<string, unknown> = { ...selected };
+    keys.forEach((key) => {
+      if (key in styleBuffer.props) patch[key] = styleBuffer.props[key];
+    });
+    updateElement(patch as unknown as SlideElement);
+    toast.show(t.studio.toast.stylePasted, 'success');
+  }
+
+  // --- Slide-level operations -------------------------------------------
   function addSlide() {
     const id = Math.max(0, ...draft.slides.map((item) => item.id)) + 1;
     const created = blankSlide(id, t.studio.preview.newSlideTitle, draft.theme);
@@ -244,7 +305,46 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
     updateSlide((current) => ({ ...current, background: { kind, color, color2, vertical } }));
   }
 
+  function applyLayout(preset: LayoutPreset) {
+    updateSlide((current) => ({ ...current, elements: buildLayoutPresetElements(current, preset, draft) }));
+    setSelectedId(null);
+    toast.show(t.studio.toast.layoutApplied, 'success');
+  }
+
+  function setTransition(value: SlideTransition) {
+    updateSlide((current) => ({ ...current, transition: value }));
+  }
+
   if (!slide) return null;
+
+  // --- Property panel ---------------------------------------------------
+  const commonStyleFields = (
+    <>
+      <RangeField
+        label={`${t.studio.editor.opacity} · ${selected ? Math.round(selected.opacity ?? 100) : 100}%`}
+        min={0}
+        max={100}
+        value={selected?.opacity ?? 100}
+        onChange={(value) => selected && updateElement({ ...selected, opacity: value })}
+      />
+      <RangeField
+        label={`${t.studio.editor.rotation} · ${selected?.rotation ?? 0}°`}
+        min={0}
+        max={360}
+        value={selected?.rotation ?? 0}
+        onChange={(value) => selected && updateElement({ ...selected, rotation: value })}
+      />
+      <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
+        <input
+          type="checkbox"
+          checked={Boolean(selected?.locked)}
+          onChange={(event) => selected && updateElement({ ...selected, locked: event.target.checked })}
+        />
+        <Lock className="size-3.5" />
+        {t.studio.editor.locked}
+      </label>
+    </>
+  );
 
   const propertyPanel = selected ? (
     <div className="space-y-3">
@@ -257,17 +357,33 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
             rows={3}
             className="w-full resize-y rounded-xl border border-slate-200 p-2 text-[12px] outline-none focus:border-iris/50"
           />
-          <label className="block text-[12px] font-semibold text-ink">{t.studio.editor.fontSize}</label>
-          <input
-            type="number"
-            min={8}
-            max={140}
-            value={(selected as TextSlideElement).fontSize}
-            onChange={(event) => updateElement({ ...selected, fontSize: Number(event.target.value) } as TextSlideElement)}
-            className="w-full rounded-xl border border-slate-200 p-2 text-[12px] outline-none"
-          />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="mb-1 block text-[12px] font-semibold text-ink">{t.studio.editor.fontFamily}</span>
+              <select
+                value={(selected as TextSlideElement).fontFamily}
+                onChange={(event) => updateElement({ ...selected, fontFamily: event.target.value } as TextSlideElement)}
+                className="w-full rounded-xl border border-slate-200 bg-white p-2 text-[12px] outline-none"
+              >
+                {FONT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[12px] font-semibold text-ink">{t.studio.editor.fontSize}</span>
+              <input
+                type="number"
+                min={8}
+                max={140}
+                value={(selected as TextSlideElement).fontSize}
+                onChange={(event) => updateElement({ ...selected, fontSize: Number(event.target.value) } as TextSlideElement)}
+                className="w-full rounded-xl border border-slate-200 p-2 text-[12px] outline-none"
+              />
+            </label>
+          </div>
           <div className="flex flex-wrap gap-1">
-            <IconButton label={t.studio.editor.bold} variant={ (selected as TextSlideElement).bold ? 'primary' : 'secondary' } className="size-9" onClick={() => updateElement({ ...selected, bold: !(selected as TextSlideElement).bold } as TextSlideElement)}><Bold className="size-4" /></IconButton>
+            <IconButton label={t.studio.editor.bold} variant={(selected as TextSlideElement).bold ? 'primary' : 'secondary'} className="size-9" onClick={() => updateElement({ ...selected, bold: !(selected as TextSlideElement).bold } as TextSlideElement)}><Bold className="size-4" /></IconButton>
             <IconButton label={t.studio.editor.italic} variant={(selected as TextSlideElement).italic ? 'primary' : 'secondary'} className="size-9" onClick={() => updateElement({ ...selected, italic: !(selected as TextSlideElement).italic } as TextSlideElement)}><Italic className="size-4" /></IconButton>
             <IconButton label={t.studio.editor.underline} variant={(selected as TextSlideElement).underline ? 'primary' : 'secondary'} className="size-9" onClick={() => updateElement({ ...selected, underline: !(selected as TextSlideElement).underline } as TextSlideElement)}><Underline className="size-4" /></IconButton>
             {(['left', 'center', 'right'] as TextAlign[]).map((align) => (
@@ -276,13 +392,52 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
               </IconButton>
             ))}
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            <SelectField
+              label={t.studio.editor.listStyle}
+              value={(selected as TextSlideElement).listStyle ?? 'none'}
+              onChange={(event) => updateElement({ ...selected, listStyle: event.target.value as TextListStyle } as TextSlideElement)}
+              options={[
+                { value: 'none', label: t.studio.editor.listNone },
+                { value: 'bullet', label: t.studio.editor.listBullet },
+                { value: 'numbered', label: t.studio.editor.listNumbered },
+              ]}
+            />
+            <SelectField
+              label={t.studio.editor.valign}
+              value={(selected as TextSlideElement).valign ?? 'top'}
+              onChange={(event) => updateElement({ ...selected, valign: event.target.value as VerticalAlign } as TextSlideElement)}
+              options={[
+                { value: 'top', label: t.studio.editor.valignTop },
+                { value: 'middle', label: t.studio.editor.valignMiddle },
+                { value: 'bottom', label: t.studio.editor.valignBottom },
+              ]}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <RangeField
+              label={`${t.studio.editor.padding} · ${selected.padding ?? 0}`}
+              min={0}
+              max={64}
+              value={(selected as TextSlideElement).padding ?? 0}
+              onChange={(value) => updateElement({ ...selected, padding: value } as TextSlideElement)}
+            />
+            <RangeField
+              label={`${t.studio.editor.letterSpacing} · ${selected.letterSpacing ?? 0}`}
+              min={-4}
+              max={16}
+              value={(selected as TextSlideElement).letterSpacing ?? 0}
+              onChange={(value) => updateElement({ ...selected, letterSpacing: value } as TextSlideElement)}
+            />
+          </div>
           <ColorField label={t.studio.editor.color} value={(selected as TextSlideElement).color} onChange={(color) => updateElement({ ...selected, color } as TextSlideElement)} />
+          <ColorField label={t.studio.editor.textBackground} value={(selected as TextSlideElement).backgroundColor ?? ''} onChange={(backgroundColor) => updateElement({ ...selected, backgroundColor } as TextSlideElement)} allowClear />
         </>
       ) : null}
 
       {selected.type === 'shape' ? (
         <>
-          <label className="block text-[12px] font-semibold text-ink">{t.studio.preview.notes}</label>
+          <label className="block text-[12px] font-semibold text-ink">{t.studio.editor.shapeText}</label>
           <input
             value={(selected as ShapeSlideElement).text}
             onChange={(event) => updateElement({ ...selected, text: event.target.value } as ShapeSlideElement)}
@@ -290,11 +445,103 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
           />
           <ColorField label={t.studio.editor.fill} value={(selected as ShapeSlideElement).fill} onChange={(fill) => updateElement({ ...selected, fill } as ShapeSlideElement)} />
           <ColorField label={t.studio.editor.stroke} value={(selected as ShapeSlideElement).stroke} onChange={(stroke) => updateElement({ ...selected, stroke } as ShapeSlideElement)} />
+          <div className="grid grid-cols-2 gap-2">
+            <RangeField
+              label={`${t.studio.editor.strokeWidth} · ${selected.strokeWidth ?? 1}`}
+              min={0}
+              max={12}
+              value={(selected as ShapeSlideElement).strokeWidth}
+              onChange={(value) => updateElement({ ...selected, strokeWidth: value } as ShapeSlideElement)}
+            />
+            <RangeField
+              label={`${t.studio.editor.fontSize} · ${(selected as ShapeSlideElement).textSize}`}
+              min={8}
+              max={96}
+              value={(selected as ShapeSlideElement).textSize}
+              onChange={(value) => updateElement({ ...selected, textSize: value } as ShapeSlideElement)}
+            />
+          </div>
+          <SelectField
+            label={t.studio.editor.borderStyle}
+            value={(selected as ShapeSlideElement).borderStyle ?? 'solid'}
+            onChange={(event) => updateElement({ ...selected, borderStyle: event.target.value as 'solid' | 'dashed' | 'dotted' } as ShapeSlideElement)}
+            options={[
+              { value: 'solid', label: t.studio.editor.borderSolid },
+              { value: 'dashed', label: t.studio.editor.borderDashed },
+              { value: 'dotted', label: t.studio.editor.borderDotted },
+            ]}
+          />
+          <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
+            <input
+              type="checkbox"
+              checked={Boolean((selected as ShapeSlideElement).shadow)}
+              onChange={(event) => updateElement({ ...selected, shadow: event.target.checked } as ShapeSlideElement)}
+            />
+            {t.studio.editor.shadow}
+          </label>
         </>
       ) : null}
 
       {selected.type === 'image' ? (
-        <ColorField label={t.studio.editor.fill} value="#FFFFFF" onChange={() => undefined} disabled />
+        <>
+          <SelectField
+            label={t.studio.editor.objectFit}
+            value={(selected as ImageSlideElement).objectFit}
+            onChange={(event) => updateElement({ ...selected, objectFit: event.target.value as 'cover' | 'contain' } as ImageSlideElement)}
+            options={[
+              { value: 'cover', label: t.studio.editor.fitCover },
+              { value: 'contain', label: t.studio.editor.fitContain },
+            ]}
+          />
+          <RangeField
+            label={`${t.studio.editor.borderRadius} · ${(selected as ImageSlideElement).borderRadius}`}
+            min={0}
+            max={200}
+            value={(selected as ImageSlideElement).borderRadius}
+            onChange={(value) => updateElement({ ...selected, borderRadius: value } as ImageSlideElement)}
+          />
+          <SelectField
+            label={t.studio.editor.borderStyle}
+            value={(selected as ImageSlideElement).borderStyle ?? 'solid'}
+            onChange={(event) => updateElement({ ...selected, borderStyle: event.target.value as 'solid' | 'dashed' | 'dotted' | undefined } as ImageSlideElement)}
+            options={[
+              { value: 'solid', label: t.studio.editor.borderSolid },
+              { value: 'dashed', label: t.studio.editor.borderDashed },
+              { value: 'dotted', label: t.studio.editor.borderDotted },
+            ]}
+          />
+          <ColorField label={t.studio.editor.stroke} value={(selected as ImageSlideElement).stroke ?? '#0F172A'} onChange={(stroke) => updateElement({ ...selected, stroke } as ImageSlideElement)} />
+          <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
+            <input
+              type="checkbox"
+              checked={Boolean((selected as ImageSlideElement).shadow)}
+              onChange={(event) => updateElement({ ...selected, shadow: event.target.checked } as ImageSlideElement)}
+            />
+            {t.studio.editor.shadow}
+          </label>
+        </>
+      ) : null}
+
+      {selected.type === 'icon' ? (
+        <>
+          <ColorField label={t.studio.editor.color} value={(selected as IconSlideElement).color} onChange={(color) => updateElement({ ...selected, color } as IconSlideElement)} />
+          <RangeField
+            label={`${t.studio.editor.strokeWidth} · ${(selected as IconSlideElement).strokeWidth}`}
+            min={0.5}
+            max={6}
+            step={0.5}
+            value={(selected as IconSlideElement).strokeWidth}
+            onChange={(value) => updateElement({ ...selected, strokeWidth: value } as IconSlideElement)}
+          />
+          <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
+            <input
+              type="checkbox"
+              checked={Boolean((selected as IconSlideElement).shadow)}
+              onChange={(event) => updateElement({ ...selected, shadow: event.target.checked } as IconSlideElement)}
+            />
+            {t.studio.editor.shadow}
+          </label>
+        </>
       ) : null}
 
       {selected.type === 'table' ? (
@@ -327,7 +574,11 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
         </>
       ) : null}
 
+      <div className="border-t border-slate-200 pt-3">{commonStyleFields}</div>
+
       <div className="flex flex-wrap gap-1 border-t border-slate-200 pt-3">
+        <IconButton label={t.studio.editor.copyStyle} variant={styleBuffer ? 'primary' : 'secondary'} className="size-9" onClick={copyStyle}><Paintbrush className="size-4" /></IconButton>
+        <IconButton label={t.studio.editor.pasteStyle} variant="secondary" className="size-9" disabled={!styleBuffer} onClick={pasteStyle}><ClipboardPaste className="size-4" /></IconButton>
         <IconButton label={t.studio.editor.duplicate} variant="secondary" className="size-9" onClick={duplicateElement}><Copy className="size-4" /></IconButton>
         <IconButton label={t.studio.editor.bringForward} variant="secondary" className="size-9" onClick={() => changeZ(1)}><ChevronUp className="size-4" /></IconButton>
         <IconButton label={t.studio.editor.sendBackward} variant="secondary" className="size-9" onClick={() => changeZ(-1)}><ChevronDown className="size-4" /></IconButton>
@@ -336,18 +587,30 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
     </div>
   ) : null;
 
+  // --- Add panel: 30+ shapes grouped by category -------------------------
   const addPanel = (
     <div className="space-y-4">
-      <div>
-        <p className="mb-2 text-[12px] font-semibold text-ink">{t.studio.editor.addShape}</p>
-        <div className="flex flex-wrap gap-1">
-          {(['rect', 'roundRect', 'ellipse', 'arrow', 'chevron', 'triangle', 'trapezoid', 'line'] as ShapeKind[]).map((kind) => (
-            <Button key={kind} variant="secondary" size="sm" onClick={() => addElement(createShapeElement(draft, kind))}>
-              {t.studio.editor.shapes[kind]}
-            </Button>
-          ))}
+      {SHAPE_CATEGORY_ORDER.map((category) => (
+        <div key={category}>
+          <p className="mb-2 text-[12px] font-semibold text-ink">{t.studio.editor.shapeCategories[category]}</p>
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-6">
+            {SHAPE_CATEGORIES[category].map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                title={t.studio.editor.shapes[kind]}
+                aria-label={t.studio.editor.shapes[kind]}
+                onClick={() => addElement(createShapeElement(draft, kind))}
+                className="flex aspect-square flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 text-[9px] text-muted transition-colors hover:border-iris hover:text-iris"
+              >
+                <svg viewBox="0 0 100 100" className="size-7" aria-hidden="true">
+                  <path d={shapePath(kind)} fill="currentColor" fillRule={shapeFillRule(kind)} />
+                </svg>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ))}
       <div>
         <p className="mb-2 text-[12px] font-semibold text-ink">{t.studio.editor.addTable}</p>
         <div className="flex items-center gap-2">
@@ -377,6 +640,80 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
     </div>
   );
 
+  // --- Icon / sticker library -------------------------------------------
+  const iconPanel = (
+    <div className="space-y-3">
+      <div className="no-scrollbar flex gap-1 overflow-x-auto pb-1">
+        {ICON_CATEGORY_ORDER.map((category) => (
+          <Button
+            key={category}
+            size="sm"
+            variant={iconCategory === category ? 'primary' : 'secondary'}
+            onClick={() => setIconCategory(category)}
+          >
+            {t.studio.editor.iconCategories[category]}
+          </Button>
+        ))}
+      </div>
+      <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-6">
+        {ICON_CATEGORIES[iconCategory].map((icon) => (
+          <button
+            key={icon.id}
+            type="button"
+            title={icon.label}
+            aria-label={icon.label}
+            onClick={() => addElement(createIconElement(draft, icon.id))}
+            className="flex aspect-square items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-ink transition-colors hover:border-iris hover:text-iris"
+          >
+            <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {icon.node.map(([tag, attrs], index) => {
+                const { key: _key, ...rest } = attrs as Record<string, unknown>;
+                const Tag = tag as 'path';
+                return <Tag key={index} {...(rest as Record<string, string | number>)} />;
+              })}
+            </svg>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  // --- Apply layout drawer ----------------------------------------------
+  const layoutPanel = (
+    <div className="grid grid-cols-2 gap-2">
+      {(['blank', 'title', 'twoColumn', 'comparison', 'kpi', 'timeline', 'arrowFlow', 'pyramid', 'table', 'chart'] as LayoutPreset[]).map((preset) => (
+        <button
+          key={preset}
+          type="button"
+          onClick={() => applyLayout(preset)}
+          className="rounded-xl border border-slate-200 bg-white p-3 text-left text-[12px] font-semibold text-ink transition-colors hover:border-iris hover:text-iris"
+        >
+          <LayoutTemplate className="mb-1.5 size-4 text-iris" />
+          {t.studio.editor.layouts[preset]}
+        </button>
+      ))}
+    </div>
+  );
+
+  // --- Transitions --------------------------------------------------------
+  const transitionPanel = (
+    <div className="grid grid-cols-2 gap-2">
+      {(['none', 'fade', 'slide', 'zoom'] as SlideTransition[]).map((value) => (
+        <button
+          key={value}
+          type="button"
+          onClick={() => setTransition(value)}
+          className={`rounded-xl border p-3 text-left text-[12px] font-semibold transition-colors ${
+            (slide.transition ?? 'none') === value ? 'border-iris bg-iris/5 text-iris' : 'border-slate-200 bg-white text-ink hover:border-iris'
+          }`}
+        >
+          <Play className="mb-1.5 size-4" />
+          {t.studio.editor.transitions[value]}
+        </button>
+      ))}
+    </div>
+  );
+
   const backgroundPanel = (
     <div className="space-y-3">
       <div className="flex gap-2">
@@ -396,6 +733,21 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
     </div>
   );
 
+  const panelTitle =
+    panel === 'add'
+      ? t.studio.editor.addShape
+      : panel === 'icons'
+        ? t.studio.editor.iconLibrary
+        : panel === 'background'
+          ? t.studio.editor.background
+          : panel === 'layout'
+            ? t.studio.editor.applyLayout
+            : panel === 'transition'
+              ? t.studio.editor.transition
+              : selected
+                ? t.studio.editor.title
+                : t.studio.editor.selectHint;
+
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-slate-100">
       <header className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 sm:px-5">
@@ -413,9 +765,20 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
         </div>
         <div className="no-scrollbar mt-2 flex gap-1 overflow-x-auto pb-1">
           <Button variant={panel === 'add' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Plus className="size-3.5" />} onClick={() => setPanel(panel === 'add' ? null : 'add')}>{t.studio.editor.addShape}</Button>
+          <Button variant={panel === 'icons' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Sticker className="size-3.5" />} onClick={() => setPanel(panel === 'icons' ? null : 'icons')}>{t.studio.editor.addIcon}</Button>
           <Button variant="secondary" size="sm" leadingIcon={<Type className="size-3.5" />} onClick={() => addElement(createTextElement(draft))}>{t.studio.editor.addText}</Button>
           <Button variant="secondary" size="sm" leadingIcon={<ImagePlus className="size-3.5" />} onClick={() => imageInputRef.current?.click()}>{t.studio.editor.addImage}</Button>
           <Button variant={panel === 'background' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Layers className="size-3.5" />} onClick={() => setPanel(panel === 'background' ? null : 'background')}>{t.studio.editor.background}</Button>
+          <Button variant={panel === 'layout' ? 'primary' : 'secondary'} size="sm" leadingIcon={<LayoutTemplate className="size-3.5" />} onClick={() => setPanel(panel === 'layout' ? null : 'layout')}>{t.studio.editor.applyLayout}</Button>
+          <Button variant={panel === 'transition' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Play className="size-3.5" />} onClick={() => setPanel(panel === 'transition' ? null : 'transition')}>{t.studio.editor.transition}</Button>
+          <span className="mx-1 w-px shrink-0 bg-slate-200" />
+          <IconButton label={t.studio.editor.guides.safe} variant={guides.safe ? 'primary' : 'secondary'} className="size-8 shrink-0" onClick={() => setGuides((current) => ({ ...current, safe: !current.safe }))}><Frame className="size-3.5" /></IconButton>
+          <IconButton label={t.studio.editor.guides.grid} variant={guides.grid ? 'primary' : 'secondary'} className="size-8 shrink-0" onClick={() => setGuides((current) => ({ ...current, grid: !current.grid }))}><Grid3x3 className="size-3.5" /></IconButton>
+          <IconButton label={t.studio.editor.guides.snap} variant={guides.snap ? 'primary' : 'secondary'} className="size-8 shrink-0" onClick={() => setGuides((current) => ({ ...current, snap: !current.snap }))}><Shapes className="size-3.5" /></IconButton>
+          <IconButton label={t.studio.editor.guides.magnetic} variant={guides.magnetic ? 'primary' : 'secondary'} className="size-8 shrink-0" onClick={() => setGuides((current) => ({ ...current, magnetic: !current.magnetic }))}><Magnet className="size-3.5" /></IconButton>
+          <span className="mx-1 w-px shrink-0 bg-slate-200" />
+          <IconButton label={t.studio.editor.copyStyle} variant={styleBuffer ? 'primary' : 'secondary'} className="size-8 shrink-0" disabled={!selected} onClick={copyStyle}><Paintbrush className="size-3.5" /></IconButton>
+          <IconButton label={t.studio.editor.pasteStyle} variant="secondary" className="size-8 shrink-0" disabled={!selected || !styleBuffer} onClick={pasteStyle}><ClipboardPaste className="size-3.5" /></IconButton>
           <span className="mx-1 w-px shrink-0 bg-slate-200" />
           <IconButton label={t.studio.editor.nudgeLeft} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => nudge(-10, 0)}><ArrowLeft className="size-3.5" /></IconButton>
           <IconButton label={t.studio.editor.nudgeRight} variant="secondary" className="size-8 shrink-0" disabled={!selected} onClick={() => nudge(10, 0)}><ArrowRight className="size-3.5" /></IconButton>
@@ -445,6 +808,10 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
               onSelect={handleSelect}
               onChange={(element) => updateElement(element, false)}
               onDragEnd={handleDragEnd}
+              showSafeGuides={guides.safe}
+              showGrid={guides.grid}
+              snapToGrid={guides.snap}
+              magneticGuides={guides.magnetic}
             />
           </div>
           <div className="no-scrollbar mt-3 flex shrink-0 gap-2 overflow-x-auto pb-1">
@@ -465,19 +832,27 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
 
         <aside className="w-full shrink-0 overflow-y-auto border-t border-slate-200 bg-white p-4 lg:w-80 lg:border-l lg:border-t-0">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[13px] font-semibold text-ink">
-              {panel === 'add' ? t.studio.editor.addShape : panel === 'background' ? t.studio.editor.background : selected ? t.studio.editor.title : t.studio.editor.selectHint}
-            </h2>
+            <h2 className="text-[13px] font-semibold text-ink">{panelTitle}</h2>
             {panel ? (
               <IconButton label={t.common.close} variant="ghost" className="size-8" onClick={() => setPanel(null)}><X className="size-4" /></IconButton>
             ) : null}
           </div>
-          {panel === 'add' ? addPanel : panel === 'background' ? backgroundPanel : propertyPanel ?? (
-            <div className="flex flex-col items-center gap-2 py-8 text-center text-muted">
-              <Shapes className="size-7" />
-              <p className="text-[12px]">{t.studio.editor.selectHint}</p>
-            </div>
-          )}
+          {panel === 'add'
+            ? addPanel
+            : panel === 'icons'
+              ? iconPanel
+              : panel === 'background'
+                ? backgroundPanel
+                : panel === 'layout'
+                  ? layoutPanel
+                  : panel === 'transition'
+                    ? transitionPanel
+                    : propertyPanel ?? (
+                        <div className="flex flex-col items-center gap-2 py-8 text-center text-muted">
+                          <Shapes className="size-7" />
+                          <p className="text-[12px]">{t.studio.editor.selectHint}</p>
+                        </div>
+                      )}
         </aside>
       </div>
 
@@ -486,13 +861,36 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
   );
 }
 
-function ColorField({ label, value, onChange, disabled }: { label: string; value: string; onChange: (value: string) => void; disabled?: boolean }) {
+function ColorField({
+  label,
+  value,
+  onChange,
+  disabled,
+  allowClear,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  allowClear?: boolean;
+}) {
   return (
     <label className="block">
       <span className="mb-1 block text-[12px] font-semibold text-ink">{label}</span>
       <span className="flex items-center gap-2 rounded-xl border border-slate-200 p-1.5">
-        <input type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#000000'} onChange={(event) => onChange(event.target.value)} disabled={disabled} className="size-8 cursor-pointer rounded-lg border-0 bg-transparent p-0" />
-        <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} className="min-w-0 flex-1 border-none bg-transparent font-mono text-[12px] outline-none" />
+        <input
+          type="color"
+          value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#000000'}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
+          className="size-8 cursor-pointer rounded-lg border-0 bg-transparent p-0"
+        />
+        <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} placeholder={allowClear ? '—' : undefined} className="min-w-0 flex-1 border-none bg-transparent font-mono text-[12px] outline-none" />
+        {allowClear && value ? (
+          <button type="button" onClick={() => onChange('')} className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Clear">
+            <X className="size-3.5" />
+          </button>
+        ) : null}
       </span>
     </label>
   );
@@ -507,6 +905,37 @@ function NumberField({ label, value, onChange }: { label: string; value: number;
         <span className="flex-1 text-center text-[12px] font-bold text-ink">{value}</span>
         <button type="button" onClick={() => onChange(Math.min(12, value + 1))} className="p-1.5 text-muted"><Plus className="size-3" /></button>
       </span>
+    </label>
+  );
+}
+
+function RangeField({
+  label,
+  min,
+  max,
+  step = 1,
+  value,
+  onChange,
+}: {
+  label: string;
+  min: number;
+  max: number;
+  step?: number;
+  value: number;
+  onChange: (value: number) => void;
+}): ReactNode {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[11px] font-semibold text-ink">{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="w-full accent-iris"
+      />
     </label>
   );
 }
