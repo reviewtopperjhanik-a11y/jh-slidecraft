@@ -1,19 +1,14 @@
 import { useEffect, useState } from 'react';
 import { AmbientBackdrop } from '@/components/layout/AmbientBackdrop';
-import { AppFooter } from '@/components/layout/AppFooter';
-import { AppHeader, type AppView } from '@/components/layout/AppHeader';
-import { HomeWorkspace } from '@/components/home/HomeWorkspace';
+import { AppHeader } from '@/components/layout/AppHeader';
 import { SplashScreen } from '@/components/splash/SplashScreen';
-import { DeveloperModal } from '@/features/developer/DeveloperModal';
+import { HomeHub } from '@/features/studio/pages/HomeHub';
 import { DeckStudio } from '@/features/studio/DeckStudio';
 import { SettingsModal } from '@/features/settings/SettingsModal';
-import type { SettingsTab } from '@/features/settings/settings-context';
+import { DeveloperModal } from '@/features/developer/DeveloperModal';
 import { useSettings } from '@/features/settings/useSettings';
 import { useByok } from '@/features/byok/useByok';
 import { useBackHandler } from '@/lib/back-navigation';
-
-type SplashPhase = 'splash' | 'leaving' | 'ready';
-type Overlay = 'settings' | 'developer' | null;
 
 const SKIP_SPLASH =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('skipSplash');
@@ -21,12 +16,9 @@ const SKIP_SPLASH =
 export default function App() {
   const { ready: settingsReady } = useSettings();
   const { ready: byokReady } = useByok();
-  const [phase, setPhase] = useState<SplashPhase>(SKIP_SPLASH ? 'ready' : 'splash');
-  const [minElapsed, setMinElapsed] = useState(SKIP_SPLASH);
-  const [overlay, setOverlay] = useState<Overlay>(null);
-  const [view, setView] = useState<AppView>('studio');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
-  const [developerReturnsToSettings, setDeveloperReturnsToSettings] = useState(false);
+  const [phase, setPhase] = useState(0); // 0=splash, 1=leaving, 2=ready
+  const [minElapsed, setMinElapsed] = useState(false);
+  const [view, setView] = useState<'hub' | 'studio' | 'settings' | 'developer'>('hub');
 
   useEffect(() => {
     if (SKIP_SPLASH) return;
@@ -35,41 +27,21 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (phase === 'splash' && minElapsed && settingsReady && byokReady) {
-      setPhase('leaving');
+    if (phase === 0 && minElapsed && settingsReady && byokReady) {
+      setPhase(1);
     }
   }, [phase, minElapsed, settingsReady, byokReady]);
 
   useEffect(() => {
-    if (phase !== 'leaving') return;
-    const timer = window.setTimeout(() => setPhase('ready'), 560);
-    return () => window.clearTimeout(timer);
+    if (phase === 1) {
+      const timer = window.setTimeout(() => setPhase(2), 560);
+      return () => window.clearTimeout(timer);
+    }
   }, [phase]);
 
-  function openSettings(tab: SettingsTab = 'ai') {
-    setSettingsTab(tab);
-    setDeveloperReturnsToSettings(false);
-    setOverlay('settings');
-  }
-
-  function openDeveloper(fromSettings: boolean) {
-    setDeveloperReturnsToSettings(fromSettings);
-    setOverlay('developer');
-  }
-
-  // Top-level back handler: overlays and the overview view close before the
-  // studio pages get a chance to handle the event.
   useBackHandler(100, () => {
-    if (phase !== 'ready') return true;
-    if (overlay === 'developer' && developerReturnsToSettings) {
-      openSettings('about');
-      return true;
-    }
-    if (overlay !== null) {
-      setOverlay(null);
-      return true;
-    }
-    if (view !== 'studio') {
+    if (phase < 2) return true;
+    if (view === 'hub') {
       setView('studio');
       return true;
     }
@@ -77,54 +49,44 @@ export default function App() {
   });
 
   return (
-    <div data-entered={phase !== 'splash' ? 'true' : 'false'}>
+    <div data-entered={phase !== 0 ? 'true' : 'false'}>
       <AmbientBackdrop />
       <div
         className="app-shell flex min-h-dvh flex-col"
-        aria-hidden={phase === 'splash' || undefined}
-        inert={phase === 'splash'}
+        aria-hidden={phase < 2 ? undefined : false}
+        inert={phase < 2}
       >
         <AppHeader
-          view={view}
-          onNavigate={setView}
-          onOpenSettings={() => openSettings('ai')}
+          view="studio"
+          onNavigate={() => setView('studio')}
+          onOpenSettings={() => setView('settings')}
         />
-        <div className="flex-1">
-          {view === 'studio' ? (
-            <DeckStudio onOpenSettings={() => openSettings('ai')} />
-          ) : (
-            <HomeWorkspace
-              onOpenSettings={() => openSettings('ai')}
-              onOpenStudio={() => setView('studio')}
-            />
-          )}
-        </div>
-        <AppFooter onOpenDeveloper={() => openDeveloper(false)} />
+        {view === 'hub' ? (
+          <HomeHub
+            onCreateAI={() => setView('studio')}
+            onCreateManual={() => setView('studio')}
+            onUseTemplate={() => setView('studio')}
+            onOpenSettings={() => setView('settings')}
+          />
+        ) : null}
+        {view === 'studio' ? (
+          <DeckStudio onOpenSettings={() => setView('settings')} />
+        ) : null}
       </div>
 
-      {phase !== 'ready' ? <SplashScreen leaving={phase === 'leaving'} /> : null}
+      {phase !== 2 ? <SplashScreen leaving={phase === 1} /> : null}
 
-      {overlay === 'settings' ? (
+      {view === 'settings' ? (
         <SettingsModal
           open
-          onClose={() => setOverlay(null)}
-          initialTab={settingsTab}
-          onOpenDeveloper={() => openDeveloper(true)}
-          onKeySaved={() => {
-            setView('studio');
-            setOverlay(null);
-          }}
+          onClose={() => setView('hub')}
+          initialTab="ai"
+          onOpenDeveloper={() => {}}
         />
       ) : null}
 
-      {overlay === 'developer' ? (
-        <DeveloperModal
-          open
-          onClose={() => setOverlay(null)}
-          onBackToSettings={
-            developerReturnsToSettings ? () => openSettings('about') : undefined
-          }
-        />
+      {view === 'developer' ? (
+        <DeveloperModal open onClose={() => setView('hub')} onBackToSettings={() => setView('hub')} />
       ) : null}
     </div>
   );

@@ -49,6 +49,18 @@ export const bn: Dictionary = {
       offline: 'অফলাইন-প্রথম',
       byok: 'আপনার নিজের কী',
     },
+    hub: {
+      createAI: 'AI দিয়ে তৈরি করুন',
+      createManual: 'ম্যানুয়ালি তৈরি করুন',
+      useTemplate: 'টেমপ্লেট ব্যবহার করুন',
+    },
+    template: {
+      sync: 'GitHub থেকে আরও সিঙ্ক করুন',
+      syncDone: 'GitHub থেকে {count}টি টেমপ্লেট সিঙ্ক হয়েছে',
+      syncFailed: 'GitHub-এ পৌঁছানো যায়নি। সংযোগ দেখে আবার চেষ্টা করুন।',
+      syncInvalid: 'টেমপ্লেট প্যাকটি সঠিক নয়। কিছুই পরিবর্তন হয়নি।',
+      removeSynced: 'সিঙ্ক করা সরান',
+    },
     preview: {
       brand: 'JH SLIDECRAFT',
       slideNumber: '০১ / ০৮',

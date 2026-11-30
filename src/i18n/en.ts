@@ -60,6 +60,18 @@ export const en = {
       notesChip: 'Speaker notes',
       pyramid: '4-level pyramid',
     },
+    hub: {
+      createAI: 'Create with AI',
+      createManual: 'Create Manually',
+      useTemplate: 'Use a Template',
+    },
+    template: {
+      sync: 'Sync more from GitHub',
+      syncDone: '{count} templates synced from GitHub',
+      syncFailed: 'Could not reach GitHub. Check your connection and try again.',
+      syncInvalid: 'That template pack is not valid. Nothing was changed.',
+      removeSynced: 'Remove synced',
+    },
     engine: {
       kicker: 'Your engine',
       title: 'Bring your own intelligence.',
