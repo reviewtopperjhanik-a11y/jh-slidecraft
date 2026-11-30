@@ -60,6 +60,9 @@ interface ContentPayload {
     bullets?: unknown[];
     notes?: string;
     imageTags?: unknown[];
+    tableRows?: unknown[][];
+    chartData?: { labels?: unknown[]; values?: unknown[]; label?: string };
+    codeSnippet?: string;
   }>;
 }
 
@@ -70,6 +73,9 @@ interface PolishPayload {
     notes?: string;
     layout?: string;
     imageIndex?: number | null;
+    tableRows?: unknown[][];
+    chartData?: { labels?: unknown[]; values?: unknown[]; label?: string };
+    codeSnippet?: string;
   }>;
 }
 
@@ -80,6 +86,9 @@ interface RawSlide {
   notes: string;
   imageTags: string[];
   imageIndex: number | null;
+  tableRows?: string[][];
+  chartData?: { labels: string[]; values: number[]; label: string };
+  codeSnippet?: string;
 }
 
 type JsonPart = { text: string } | { inline_data: { mime_type: string; data: string } };
@@ -102,8 +111,9 @@ function asLines(value: unknown, max = 5): string[] {
 
 function layoutFrom(value: unknown): SlideLayout {
   const text = asText(value).toLowerCase();
-  if (text === 'title' || text === 'section' || text === 'conclusion' || text === 'content') {
-    return text;
+  const validLayouts: SlideLayout[] = ['title', 'section', 'content', 'arrow_flow', 'pyramid', 'table', 'chart', 'code', 'conclusion'];
+  if (validLayouts.includes(text as SlideLayout)) {
+    return text as SlideLayout;
   }
   return 'content';
 }
@@ -257,6 +267,28 @@ async function callModel(
   return text;
 }
 
+export async function extractPhotoNote(
+  credentials: AiCredentials,
+  dataUrl: string,
+  fileName: string,
+): Promise<string> {
+  if (!supportsVision(credentials)) {
+    throw new AiGenerationError('no_vision', 'The active engine does not support image input.');
+  }
+  const image: StudioImage = {
+    id: 'photo-note',
+    name: fileName || 'photo-note',
+    tags: [],
+    dataUrl,
+  };
+  const text = await callModel(
+    credentials,
+    'Read this photo of handwritten or printed class notes. Transcribe every readable line exactly in the original language. If the photo shows a process, hierarchy, comparison, numeric data, or code, also include a directive like [DIAGRAM: arrow_flow], [DIAGRAM: pyramid], [DIAGRAM: table], [DIAGRAM: chart], or [DIAGRAM: code]. Return only the extracted text with no commentary.',
+    [image],
+  );
+  return text.trim();
+}
+
 function parseJson<T>(raw: string): T {
   const cleaned = raw
     .replace(/```json/gi, '')
@@ -300,11 +332,28 @@ async function jsonPass<T>(
 function normalizeOutline(payload: OutlinePayload, count: number): { title: string; raw: RawSlide[] } {
   const incoming = Array.isArray(payload.slides) ? payload.slides : [];
   const raw: RawSlide[] = [];
+  const advancedLayouts: SlideLayout[] = ['arrow_flow', 'pyramid', 'table', 'chart', 'code'];
+  let lastLayout: SlideLayout = 'title';
+  
   for (let index = 0; index < count; index += 1) {
     const item = incoming[index];
+    let slideType = index === 0 ? 'title' : layoutFrom(item?.type);
+    
+    // Detect [DIAGRAM: ...] directives in source text for this slide area
+    // For now, vary layouts intelligently
+    if (index > 0 && index < count - 1) {
+      // Avoid repeating same layout
+      if (slideType === lastLayout && slideType === 'content') {
+        slideType = advancedLayouts[index % advancedLayouts.length];
+      }
+      // If source contains diagram hints, prefer specific layouts
+      // This will be enhanced in the prompt
+    }
+    lastLayout = slideType;
+    
     raw.push({
       title: asText(item?.title, `Slide ${index + 1}`),
-      type: index === 0 ? 'title' : layoutFrom(item?.type),
+      type: slideType,
       bullets: [],
       notes: '',
       imageTags: [],
@@ -328,6 +377,25 @@ function mergeContent(raw: RawSlide[], payload: ContentPayload, images: StudioIm
       );
       if (found >= 0) slide.imageIndex = found;
     }
+    // Handle table rows
+    if (Array.isArray(item?.tableRows)) {
+      slide.tableRows = item.tableRows.map((row) => row.map(String));
+    }
+    // Handle chart data
+    if (item?.chartData && typeof item.chartData === 'object') {
+      const cd = item.chartData as any;
+      if (Array.isArray(cd.labels) && Array.isArray(cd.values)) {
+        slide.chartData = {
+          labels: cd.labels.map(String),
+          values: cd.values.map(Number),
+          label: asText(cd.label, 'Values'),
+        };
+      }
+    }
+    // Handle code snippet
+    if (typeof item?.codeSnippet === 'string') {
+      slide.codeSnippet = item.codeSnippet;
+    }
   });
 }
 
@@ -345,6 +413,23 @@ function mergePolish(raw: RawSlide[], payload: PolishPayload): void {
       slide.imageIndex = Math.max(0, Math.floor(item.imageIndex));
     } else if (item.imageIndex === null) {
       slide.imageIndex = null;
+    }
+    // Preserve advanced layout data
+    if (Array.isArray(item?.tableRows)) {
+      slide.tableRows = item.tableRows.map((row) => row.map(String));
+    }
+    if (item?.chartData && typeof item.chartData === 'object') {
+      const cd = item.chartData as any;
+      if (Array.isArray(cd.labels) && Array.isArray(cd.values)) {
+        slide.chartData = {
+          labels: cd.labels.map(String),
+          values: cd.values.map(Number),
+          label: asText(cd.label, 'Values'),
+        };
+      }
+    }
+    if (typeof item?.codeSnippet === 'string') {
+      slide.codeSnippet = item.codeSnippet;
     }
   });
 }
@@ -367,6 +452,9 @@ function toDeck(
       notes: slide.notes,
       layout: index === 0 ? 'title' : outlineTypes[index] ?? slide.type,
       image: slide.imageIndex !== null ? images[slide.imageIndex] : undefined,
+      tableRows: slide.tableRows,
+      chartData: slide.chartData,
+      codeSnippet: slide.codeSnippet,
     })),
   };
 }
@@ -393,13 +481,23 @@ export async function generateDeck(
     .filter(Boolean)
     .join('\n');
 
+  const layoutTypes = 'title|section|content|arrow_flow|pyramid|table|chart|code|conclusion';
+  const diagramInstruction = `
+DIAGRAM DIRECTIVES: The source text may contain [DIAGRAM: type] markers where type can be: arrow_flow, pyramid, table, chart, code.
+When you see [DIAGRAM: arrow_flow] → use "arrow_flow" layout for that slide (sequential steps/process).
+[DIAGRAM: pyramid] → use "pyramid" layout (hierarchical tiers).
+[DIAGRAM: table] → use "table" layout (comparisons, data rows).
+[DIAGRAM: chart] → use "chart" layout (quantitative data with labels/values).
+[DIAGRAM: code] → use "code" layout (code snippets, technical examples).
+If no directive, choose the most appropriate layout. Vary layouts - never use the same advanced layout twice in a row.`;
+
   onProgress({ step: 'outline', percent: 12, currentText: 'Planning the outline…' });
   const outlinePayload = await jsonPass<OutlinePayload>(
     credentials,
-    `Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "title"|"section"|"content"|"conclusion"}]}. ${shared}\n\nSource:\n${source}`,
+    `Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${layoutTypes}"}]}. ${shared}${diagramInstruction}\n\nSource:\n${source}`,
     images,
     input.referenceImage,
-    '{"title":string,"slides":[{"title":string,"type":"title|section|content|conclusion"}]}',
+    `{"title":string,"slides":[{"title":string,"type":"${layoutTypes}"}]}`,
   );
   const outline = normalizeOutline(outlinePayload, count);
   onProgress({ step: 'outline', percent: 34, currentText: `${count} slides planned` });
@@ -407,10 +505,22 @@ export async function generateDeck(
   onProgress({ step: 'content', percent: 40, currentText: 'Writing slide content…' });
   const contentPayload = await jsonPass<ContentPayload>(
     credentials,
-    `Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[]}]}. Use 3 short bullets per slide and 1-2 speaker-note sentences. imageTags must reference tags from the image catalog, or be empty. ${shared}\n\nOutline:\n${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, type: slide.type })))}\n\nSource:\n${source}`,
+    `Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[], "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}. 
+Use 3 short bullets per slide and 1-2 speaker-note sentences.
+For table slides: include "tableRows" as array of string arrays (header row first).
+For chart slides: include "chartData" with labels, values, and label.
+For code slides: include "codeSnippet" with the code.
+imageTags must reference tags from the image catalog, or be empty.
+${shared}${diagramInstruction}
+
+Outline:
+${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, type: slide.type })))}
+
+Source:
+${source}`,
     images,
     input.referenceImage,
-    '{"slides":[{"title":string,"bullets":string[],"notes":string,"imageTags":string[]}]}',
+    '{"slides":[{"title":string,"bullets":string[],"notes":string,"imageTags":string[],"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}',
   );
   mergeContent(outline.raw, contentPayload, images);
   onProgress({ step: 'content', percent: 68, currentText: 'Content ready' });
@@ -418,10 +528,17 @@ export async function generateDeck(
   onProgress({ step: 'polish', percent: 74, currentText: 'Polishing the deck…' });
   const polishPayload = await jsonPass<PolishPayload>(
     credentials,
-    `Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "title"|"section"|"content"|"conclusion", "imageIndex": number|null}]}. Tighten wording, keep 3 bullets, and set imageIndex to a valid catalog index or null. ${shared}\n\nDraft:\n${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slide.bullets, notes: slide.notes })))}`,
+    `Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+Tighten wording, keep 3 bullets, and set imageIndex to a valid catalog index or null.
+Preserve tableRows, chartData, and codeSnippet from the draft.
+Ensure layout variety - never repeat the same advanced layout (arrow_flow, pyramid, table, chart, code) consecutively.
+${shared}${diagramInstruction}
+
+Draft:
+${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slide.bullets, notes: slide.notes, layout: slide.type, tableRows: slide.tableRows, chartData: slide.chartData, codeSnippet: slide.codeSnippet })))}`,
     images,
     input.referenceImage,
-    '{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"title|section|content|conclusion","imageIndex":number|null}]}',
+    `{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"${layoutTypes}","imageIndex":number|null,"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}`,
   );
   mergePolish(outline.raw, polishPayload);
   outline.raw.forEach((slide) => {
@@ -443,13 +560,25 @@ export async function regenerateSlide(
   if (!current) throw new AiGenerationError('no_slide', 'That slide could not be found.');
   onProgress?.({ step: 'content', percent: 45, currentText: `Recreating slide ${index + 1}…` });
 
+  const layoutTypes = 'title|section|content|arrow_flow|pyramid|table|chart|code|conclusion';
   const source = chunkText(sourceText(input), 8_000)[0] ?? '';
   const payload = await jsonPass<PolishPayload>(
     credentials,
-    `Recreate one presentation slide. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "title"|"section"|"content"|"conclusion", "imageIndex": number|null}]}. Keep the same slide number in mind: ${index + 1} of ${deck.slides.length}. ${languageInstruction(deck.language)} ${themeInstruction(deck.theme)}\n\nImage catalog:\n${imageCatalog(input.images)}\n\nCurrent slide:\n${JSON.stringify({ title: current.title, bullets: current.bullets, notes: current.notes })}\n\nSource:\n${source}`,
+    `Recreate one presentation slide. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+Keep the same slide number in mind: ${index + 1} of ${deck.slides.length}.
+${languageInstruction(deck.language)} ${themeInstruction(deck.theme)}
+
+Image catalog:
+${imageCatalog(input.images)}
+
+Current slide:
+${JSON.stringify({ title: current.title, bullets: current.bullets, notes: current.notes, layout: current.layout, tableRows: current.tableRows, chartData: current.chartData, codeSnippet: current.codeSnippet })}
+
+Source:
+${source}`,
     input.images.slice(0, MAX_IMAGES),
     input.referenceImage,
-    '{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"title|section|content|conclusion","imageIndex":number|null}]}',
+    `{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"${layoutTypes}","imageIndex":number|null,"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}`,
   );
   const item = payload.slides?.[0];
   const bullets = asLines(item?.bullets, 5);
@@ -460,6 +589,15 @@ export async function regenerateSlide(
     notes: asText(item?.notes, current.notes),
     imageTags: [],
     imageIndex: typeof item?.imageIndex === 'number' ? Math.floor(item.imageIndex) : null,
+    tableRows: Array.isArray(item?.tableRows) ? item.tableRows.map((row: any) => row.map(String)) : current.tableRows,
+    chartData: item?.chartData && typeof item.chartData === 'object' && Array.isArray((item.chartData as any).labels) && Array.isArray((item.chartData as any).values)
+      ? {
+          labels: (item.chartData as any).labels.map(String),
+          values: (item.chartData as any).values.map(Number),
+          label: asText((item.chartData as any).label, 'Values'),
+        }
+      : current.chartData,
+    codeSnippet: typeof item?.codeSnippet === 'string' ? item.codeSnippet : current.codeSnippet,
   };
   const image =
     raw.imageIndex !== null && raw.imageIndex >= 0 ? input.images[raw.imageIndex] : undefined;
@@ -472,5 +610,8 @@ export async function regenerateSlide(
     notes: raw.notes,
     layout: raw.type,
     image: image ?? current.image,
+    tableRows: raw.tableRows,
+    chartData: raw.chartData,
+    codeSnippet: raw.codeSnippet,
   };
 }

@@ -12,6 +12,7 @@ import {
   type ProgressUpdate,
 } from './ai-generation';
 import { buildPptx, downloadPptx, sharePptx, type PptxResult } from './pptx-export';
+import { buildSafePngZip, downloadSafePngZip, shareSafePngZip } from './png-export';
 
 export type GenerationStatus = 'idle' | 'generating' | 'done' | 'error';
 
@@ -61,6 +62,13 @@ export function useGeneration() {
     setPptx(exported);
     return exported;
   }, []);
+
+  const applyDeck = useCallback(
+    async (nextDeck: GeneratedDeck) => {
+      await commitDeck(nextDeck);
+    },
+    [commitDeck],
+  );
 
   const generate = useCallback(
     async (input: GenerationInput) => {
@@ -113,6 +121,30 @@ export function useGeneration() {
       toast.show(messageOf(error).message, 'error');
     }
   }, [pptx, t, toast]);
+
+  const exportSafePng = useCallback(async () => {
+    try {
+      const current = deckRef.current;
+      if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
+      const exported = await buildSafePngZip(current);
+      downloadSafePngZip(exported.base64, exported.fileName);
+      toast.show(t.studio.toast.safePngExported, 'success');
+    } catch (error) {
+      toast.show(messageOf(error).message, 'error');
+    }
+  }, [t, toast]);
+
+  const shareSafePng = useCallback(async () => {
+    try {
+      const current = deckRef.current;
+      if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
+      const exported = await buildSafePngZip(current);
+      const outcome = await shareSafePngZip(exported.base64, exported.fileName);
+      toast.show(outcome === 'shared' ? t.studio.toast.shared : t.studio.toast.safePngExported, 'success');
+    } catch (error) {
+      toast.show(messageOf(error).message, 'error');
+    }
+  }, [t, toast]);
 
   const recreate = useCallback(
     async (index: number, input: GenerationInput) => {
@@ -174,8 +206,11 @@ export function useGeneration() {
     pptx,
     slideBusy,
     generate,
+    applyDeck,
     exportDeck,
     shareDeck,
+    exportSafePng,
+    shareSafePng,
     recreate,
     replaceSlide,
     clearDeck,

@@ -1,10 +1,18 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
-import { DECK_THEMES } from '@/config/themes';
-import type { GeneratedDeck, GeneratedSlide } from '@/features/studio/types';
-
-type PptxApi = import('pptxgenjs').default;
+import type { GeneratedDeck } from '@/features/studio/types';
+import {
+  addTitleSlide,
+  addContentSlide,
+  addSectionSlide,
+  addArrowFlowSlide,
+  addPyramidSlide,
+  addTableSlide,
+  addChartSlide,
+  addCodeSlide,
+  addConclusionSlide,
+} from './pptx-shapes';
 
 export interface PptxResult {
   base64: string;
@@ -19,165 +27,6 @@ function slugify(value: string): string {
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'jh-slidecraft-deck'
   );
-}
-
-function pptxImage(dataUrl: string): string {
-  const match = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
-  if (!match) return dataUrl;
-  return `${match[1]};base64,${match[2] ?? ''}`;
-}
-
-function fontFor(language: string): string {
-  return language === 'bn' || language === 'bilingual' ? 'Noto Sans Bengali Variable' : 'Manrope';
-}
-
-function addTitleSlide(
-  pptx: PptxApi,
-  slide: GeneratedSlide,
-  themeId: GeneratedDeck['theme'],
-  language: string,
-): void {
-  const theme = DECK_THEMES[themeId];
-  const page = pptx.addSlide();
-  page.background = { color: theme.background };
-  const font = fontFor(language);
-
-  page.addShape(pptx.ShapeType.rect, {
-    x: 0,
-    y: 0,
-    w: 0.22,
-    h: 7.5,
-    fill: { color: theme.accent },
-    line: { color: theme.accent, transparency: 100 },
-  });
-  page.addText(slide.title, {
-    x: 0.9,
-    y: 2.1,
-    w: 11.5,
-    h: 1.6,
-    fontFace: font,
-    fontSize: 38,
-    bold: true,
-    color: theme.text,
-    valign: 'middle',
-  });
-  if (slide.bullets[0]) {
-    page.addText(slide.bullets[0], {
-      x: 0.92,
-      y: 3.8,
-      w: 10.5,
-      h: 0.8,
-      fontFace: font,
-      fontSize: 18,
-      color: theme.muted,
-    });
-  }
-  page.addText('JH SLIDECRAFT', {
-    x: 0.92,
-    y: 6.65,
-    w: 4,
-    h: 0.3,
-    fontFace: 'Manrope',
-    fontSize: 10,
-    bold: true,
-    charSpacing: 2,
-    color: theme.accent,
-  });
-  if (slide.image) {
-    page.addImage({
-      data: pptxImage(slide.image.dataUrl),
-      x: 9.5,
-      y: 5.5,
-      w: 2.6,
-      h: 1.4,
-      sizing: { type: 'crop', w: 2.6, h: 1.4 },
-    });
-  }
-  page.addNotes(slide.notes);
-}
-
-function addContentSlide(
-  pptx: PptxApi,
-  slide: GeneratedSlide,
-  themeId: GeneratedDeck['theme'],
-  language: string,
-  index: number,
-  total: number,
-): void {
-  const theme = DECK_THEMES[themeId];
-  const page = pptx.addSlide();
-  page.background = { color: theme.background };
-  const font = fontFor(language);
-  const isSection = slide.layout === 'section';
-
-  page.addShape(pptx.ShapeType.roundRect, {
-    x: 0.6,
-    y: 0.55,
-    w: 1.05,
-    h: 0.42,
-    rectRadius: 0.2,
-    fill: { color: theme.accentSoft },
-    line: { color: theme.accentSoft, transparency: 100 },
-  });
-  page.addText(String(index + 1).padStart(2, '0'), {
-    x: 0.6,
-    y: 0.55,
-    w: 1.05,
-    h: 0.42,
-    fontFace: 'Manrope',
-    fontSize: 11,
-    bold: true,
-    color: theme.accent,
-    align: 'center',
-    valign: 'middle',
-  });
-  page.addText(slide.title, {
-    x: 0.6,
-    y: 1.15,
-    w: slide.image ? 7.3 : 12,
-    h: 1.1,
-    fontFace: font,
-    fontSize: isSection ? 34 : 29,
-    bold: true,
-    color: theme.text,
-    valign: 'middle',
-  });
-
-  if (slide.image) {
-    page.addImage({
-      data: pptxImage(slide.image.dataUrl),
-      x: 8.35,
-      y: 2.4,
-      w: 4.35,
-      h: 3.2,
-      sizing: { type: 'crop', w: 4.35, h: 3.2 },
-    });
-  }
-
-  const bullets = slide.bullets.map((bullet) => ({ text: bullet, options: { bullet: true } }));
-  page.addText(bullets, {
-    x: 0.75,
-    y: 2.5,
-    w: slide.image ? 7.2 : 11.7,
-    h: 3.1,
-    fontFace: font,
-    fontSize: isSection ? 20 : 17,
-    color: theme.text,
-    breakLine: true,
-    paraSpaceAfter: 10,
-    valign: 'top',
-  });
-  page.addText(`${index + 1} / ${total}`, {
-    x: 11.4,
-    y: 6.95,
-    w: 1.4,
-    h: 0.25,
-    fontFace: 'Manrope',
-    fontSize: 9,
-    color: theme.muted,
-    align: 'right',
-  });
-  page.addNotes(slide.notes);
 }
 
 export async function buildPptx(deck: GeneratedDeck): Promise<PptxResult> {
@@ -195,8 +44,25 @@ export async function buildPptx(deck: GeneratedDeck): Promise<PptxResult> {
   };
 
   deck.slides.forEach((slide, index) => {
-    if (slide.layout === 'title' && index === 0) {
+    const isFirstSlide = index === 0;
+    const isLastSlide = index === deck.slides.length - 1;
+
+    if (slide.layout === 'title' && isFirstSlide) {
       addTitleSlide(pptx, slide, deck.theme, deck.language);
+    } else if (slide.layout === 'arrow_flow') {
+      addArrowFlowSlide(pptx, slide, deck.theme, deck.language, index, deck.slides.length);
+    } else if (slide.layout === 'pyramid') {
+      addPyramidSlide(pptx, slide, deck.theme, deck.language, index, deck.slides.length);
+    } else if (slide.layout === 'table') {
+      addTableSlide(pptx, slide, deck.theme, deck.language, index, deck.slides.length);
+    } else if (slide.layout === 'chart') {
+      addChartSlide(pptx, slide, deck.theme, deck.language, index, deck.slides.length);
+    } else if (slide.layout === 'code') {
+      addCodeSlide(pptx, slide, deck.theme, deck.language);
+    } else if (slide.layout === 'section') {
+      addSectionSlide(pptx, slide, deck.theme, deck.language);
+    } else if (slide.layout === 'conclusion' || (isLastSlide && slide.layout !== 'title')) {
+      addConclusionSlide(pptx, slide, deck.theme, deck.language);
     } else {
       addContentSlide(pptx, slide, deck.theme, deck.language, index, deck.slides.length);
     }
@@ -207,6 +73,13 @@ export async function buildPptx(deck: GeneratedDeck): Promise<PptxResult> {
     base64,
     fileName: `${slugify(deck.title)}.pptx`,
   };
+}
+
+function fontFor(language: string): string {
+  if (language === 'bn' || language === 'bilingual') {
+    return 'Noto Sans Bengali Variable, Nirmala UI, Vrinda, sans-serif';
+  }
+  return 'Manrope, sans-serif';
 }
 
 function base64ToBlob(base64: string): Blob {

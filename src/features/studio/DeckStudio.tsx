@@ -17,15 +17,17 @@ import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/useToast';
 import { DECK_LANGUAGES, type DeckLanguageId } from '@/config/languages';
 import { PROVIDERS } from '@/config/providers';
-import { THEME_IDS, type ThemeId } from '@/config/themes';
+import { DECK_THEMES, THEME_IDS, type ThemeId } from '@/config/themes';
 import { useByok } from '@/features/byok/useByok';
 import { useSettings } from '@/features/settings/useSettings';
 import { useI18n } from '@/i18n/useI18n';
 import { blobToBase64, compressImage } from '@/lib/image-compression';
+import { extractPhotoNote } from '@/lib/ai-generation';
 import { extractPdfText } from '@/lib/pdf-import';
 import { useGeneration, type GenerationStep } from '@/lib/useGeneration';
 import { DeckPreview } from './DeckPreview';
 import type {
+  GeneratedDeck,
   GeneratedSlide,
   GenerationInput,
   ReferenceImage,
@@ -34,7 +36,7 @@ import type {
   StudioInputMode,
 } from './types';
 
-const LAYOUTS: SlideLayout[] = ['title', 'section', 'content', 'conclusion'];
+const LAYOUTS: SlideLayout[] = ['title', 'section', 'content', 'arrow_flow', 'pyramid', 'table', 'chart', 'code', 'conclusion'];
 const MAX_ATTACHMENTS = 3;
 
 function newId(): string {
@@ -43,10 +45,28 @@ function newId(): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function computeHumanTouchScore(slides: GeneratedSlide[]): number {
+  if (!slides.length) return 0;
+  let score = 50;
+  const layoutCounts: Record<string, number> = {};
+  slides.forEach((s) => {
+    layoutCounts[s.layout] = (layoutCounts[s.layout] || 0) + 1;
+  });
+  const uniqueLayouts = Object.keys(layoutCounts).length;
+  score += Math.min(uniqueLayouts * 5, 25);
+  const hasImages = slides.some((s) => s.image);
+  if (hasImages) score += 10;
+  const hasNotes = slides.some((s) => s.notes && s.notes.length > 20);
+  if (hasNotes) score += 10;
+  const hasAdvancedLayouts = slides.some((s) => ['arrow_flow', 'pyramid', 'table', 'chart', 'code'].includes(s.layout));
+  if (hasAdvancedLayouts) score += 5;
+  return Math.min(score, 100);
+}
+
 export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
-  const { activeProvider, meta, models } = useByok();
+  const { activeProvider, meta, models, getKey } = useByok();
   const { deckLanguage, customDeckLanguage } = useSettings();
   const generation = useGeneration();
 
@@ -63,10 +83,14 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<GeneratedSlide | null>(null);
+  const [history, setHistory] = useState<GeneratedDeck[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [projectorMode, setProjectorMode] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const connected = Boolean(meta[activeProvider]);
   const provider = PROVIDERS[activeProvider];
@@ -75,9 +99,15 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
     setLanguage(deckLanguage);
   }, [deckLanguage]);
 
+  // Reset history only when a brand-new deck finishes generating. Local edits,
+  // reorders and recreates keep their own history entries.
   useEffect(() => {
-    setActiveIndex(0);
-  }, [generation.deck]);
+    if (generation.status === 'done' && generation.deck) {
+      setHistory([generation.deck]);
+      setHistoryIndex(0);
+      setActiveIndex(0);
+    }
+  }, [generation.status]);
 
   const outputLanguage = useMemo(() => {
     if (language === 'custom') return customDeckLanguage.trim();
@@ -104,6 +134,199 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
     polish: t.studio.progress.polish,
     export: t.studio.progress.exporting,
   };
+
+  const humanTouchScore = useMemo(() => {
+    return generation.deck ? computeHumanTouchScore(generation.deck.slides) : 0;
+  }, [generation.deck]);
+
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex < history.length - 1;
+
+  function commitDeck(nextDeck: GeneratedDeck, trackHistory = true) {
+    void generation.applyDeck(nextDeck);
+    if (!trackHistory) return;
+    setHistory((prev) => {
+      const trimmed = prev.slice(0, historyIndex + 1);
+      trimmed.push(nextDeck);
+      return trimmed.slice(-20);
+    });
+    setHistoryIndex((prev) => Math.min(prev + 1, 19));
+  }
+
+  function handleUndo() {
+    if (!canUndo || !generation.deck) return;
+    const prevDeck = history[historyIndex - 1];
+    commitDeck(prevDeck, false);
+    setHistoryIndex((prev) => prev - 1);
+    setActiveIndex(Math.min(activeIndex, prevDeck.slides.length - 1));
+    toast.show(t.studio.preview.undo, 'info');
+  }
+
+  function handleRedo() {
+    if (!canRedo || !generation.deck) return;
+    const nextDeck = history[historyIndex + 1];
+    commitDeck(nextDeck, false);
+    setHistoryIndex((prev) => prev + 1);
+    setActiveIndex(Math.min(activeIndex, nextDeck.slides.length - 1));
+    toast.show(t.studio.preview.redo, 'info');
+  }
+
+  function handleMoveUp(index: number) {
+    if (index === 0 || !generation.deck) return;
+    const nextSlides = [...generation.deck.slides];
+    [nextSlides[index - 1], nextSlides[index]] = [nextSlides[index], nextSlides[index - 1]];
+    nextSlides.forEach((slide, i) => { slide.id = i + 1; });
+    commitDeck({ ...generation.deck, slides: nextSlides });
+    setActiveIndex(index - 1);
+  }
+
+  function handleMoveDown(index: number) {
+    if (!generation.deck || index === generation.deck.slides.length - 1) return;
+    const nextSlides = [...generation.deck.slides];
+    [nextSlides[index], nextSlides[index + 1]] = [nextSlides[index + 1], nextSlides[index]];
+    nextSlides.forEach((slide, i) => { slide.id = i + 1; });
+    commitDeck({ ...generation.deck, slides: nextSlides });
+    setActiveIndex(index + 1);
+  }
+
+  function handleAddSlide(index: number) {
+    if (!generation.deck) return;
+    const newSlide: GeneratedSlide = {
+      id: 0,
+      title: t.studio.preview.newSlideTitle,
+      bullets: [t.studio.preview.newSlideBullet],
+      notes: '',
+      layout: 'content',
+    };
+    const nextSlides = [...generation.deck.slides];
+    nextSlides.splice(index + 1, 0, newSlide);
+    nextSlides.forEach((slide, i) => { slide.id = i + 1; });
+    commitDeck({ ...generation.deck, slides: nextSlides });
+    setActiveIndex(index + 1);
+  }
+
+  function handleDeleteSlide(index: number) {
+    if (!generation.deck || generation.deck.slides.length <= 1) return;
+    const nextSlides = generation.deck.slides.filter((_, i) => i !== index);
+    nextSlides.forEach((slide, i) => { slide.id = i + 1; });
+    commitDeck({ ...generation.deck, slides: nextSlides });
+    setActiveIndex(Math.min(index, nextSlides.length - 1));
+  }
+
+  async function handleVoiceInput() {
+    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+      toast.show(t.studio.errors.noSpeechSupport, 'error');
+      return;
+    }
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = language === 'bn' || language === 'bilingual' ? 'bn-BD' : 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    toast.show(t.studio.toast.listening, 'info');
+
+    recognition.onresult = (event: any) => {
+      const transcript = event.results[0][0].transcript;
+      if (mode === 'topic') {
+        setTopic((prev) => prev + (prev ? ' ' : '') + transcript);
+      } else {
+        setContent((prev) => prev + (prev ? '\n\n' : '') + transcript);
+      }
+      toast.show(t.studio.toast.voiceAdded, 'success');
+    };
+    recognition.onerror = () => {
+      toast.show(t.studio.errors.voiceError, 'error');
+    };
+    recognition.start();
+  }
+
+  async function handlePhotoNote() {
+    if (!connected) {
+      toast.show(t.studio.errors.noKey, 'error');
+      return;
+    }
+    photoInputRef.current?.click();
+  }
+
+  async function handlePhotoFile(file: File | undefined) {
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const compressed = await compressImage(file, 1280, 0.8);
+      const dataUrl = await blobToBase64(compressed);
+      const key = await getKey(activeProvider);
+      const extracted = await extractPhotoNote(
+        { provider: activeProvider, key, model: models[activeProvider] },
+        dataUrl,
+        file.name,
+      );
+      const extractedText = extracted || `[DIAGRAM: content]\n${file.name}`;
+      setMode('content');
+      setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${extractedText}` : extractedText));
+      toast.show(t.studio.toast.photoNoteAdded, 'success');
+    } catch {
+      toast.show(t.studio.errors.photoNoteError, 'error');
+    }
+  }
+
+  function handleStudentHandout() {
+    if (!generation.deck) return;
+    // Generate printable handout
+    const handoutContent = generateHandoutHTML(generation.deck);
+    const printWindow = window.open('', '_blank');
+    if (printWindow) {
+      printWindow.document.write(handoutContent);
+      printWindow.document.close();
+      printWindow.focus();
+      setTimeout(() => printWindow.print(), 500);
+    }
+  }
+
+  function generateHandoutHTML(deck: GeneratedDeck): string {
+    const theme = DECK_THEMES[deck.theme];
+    const font = deck.language === 'bn' || deck.language === 'bilingual' ? 'Noto Sans Bengali Variable' : 'Manrope';
+    const escapeHtml = (value: string): string =>
+      value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>${deck.title} - Student Handout</title>
+  <style>
+    body { font-family: ${font}, sans-serif; margin: 20px; color: #${theme.text}; background: #${theme.background}; }
+    .header { text-align: center; margin-bottom: 30px; border-bottom: 2px solid #${theme.accent}; padding-bottom: 10px; }
+    .slide { page-break-inside: avoid; margin-bottom: 25px; }
+    .slide-title { font-size: 18px; font-weight: bold; color: #${theme.accent}; margin-bottom: 8px; }
+    .slide-bullets { font-size: 13px; line-height: 1.6; }
+    .slide-notes { font-size: 11px; color: #${theme.muted}; margin-top: 8px; font-style: italic; }
+    .two-col { column-count: 2; column-gap: 30px; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>${escapeHtml(deck.title)}</h1>
+    <p>Student Handout / Cheat Sheet • ${deck.slides.length} slides</p>
+  </div>
+  <div class="two-col">
+    ${deck.slides.map((slide: GeneratedSlide) => `
+      <div class="slide">
+        <div class="slide-title">${String(slide.id).padStart(2, '0')}. ${escapeHtml(slide.title)}</div>
+        <ul class="slide-bullets">
+          ${slide.bullets.map((bullet: string) => `<li>${escapeHtml(bullet)}</li>`).join('')}
+        </ul>
+        ${slide.notes ? `<div class="slide-notes">💬 ${escapeHtml(slide.notes)}</div>` : ''}
+      </div>
+    `).join('')}
+  </div>
+</body>
+</html>`;
+  }
 
   async function handleImages(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -174,13 +397,15 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
   }
 
   function saveEdit() {
-    if (editIndex === null || !editDraft) return;
-    void generation.replaceSlide(editIndex, {
+    if (editIndex === null || !editDraft || !generation.deck) return;
+    const updated: GeneratedSlide = {
       ...editDraft,
       title: editDraft.title.trim() || `Slide ${editIndex + 1}`,
       bullets: editDraft.bullets.map((bullet) => bullet.trim()).filter(Boolean),
       notes: editDraft.notes.trim(),
-    });
+    };
+    const slides = generation.deck.slides.map((slide, index) => (index === editIndex ? updated : slide));
+    commitDeck({ ...generation.deck, slides });
     setEditIndex(null);
     setEditDraft(null);
   }
@@ -212,6 +437,21 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
       referenceImage: referenceImage ?? undefined,
     };
     await generation.generate(input);
+  }
+
+  function handleAutoPolish() {
+    if (!generation.deck) return;
+    // Auto-polish: improve wording, add transitions, vary layouts
+    const polishedSlides = generation.deck.slides.map((slide, i) => ({
+      ...slide,
+      notes: slide.notes || `Present ${slide.title}.`,
+      layout: slide.layout === 'content' && i > 0
+        ? (['arrow_flow', 'pyramid', 'table', 'chart', 'code'][i % 5] as SlideLayout)
+        : slide.layout,
+    }));
+    const polishedDeck = { ...generation.deck, slides: polishedSlides };
+    commitDeck(polishedDeck);
+    toast.show(t.studio.toast.autoPolished, 'success');
   }
 
   return (
@@ -531,6 +771,22 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
               >
                 {t.studio.preview.export}
               </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<ImagePlus className="size-3.5" />}
+                onClick={() => void generation.exportSafePng()}
+              >
+                {t.studio.preview.safePng}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<Share2 className="size-3.5" />}
+                onClick={() => void generation.shareSafePng()}
+              >
+                {t.studio.preview.sharePng}
+              </Button>
               <Button variant="ghost" size="sm" onClick={generation.clearDeck}>
                 {t.studio.preview.regenerate}
               </Button>
@@ -551,7 +807,22 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
               images,
               referenceImage: referenceImage ?? undefined,
             })}
+            onMoveUp={handleMoveUp}
+            onMoveDown={handleMoveDown}
+            onAddSlide={handleAddSlide}
+            onDeleteSlide={handleDeleteSlide}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onAutoPolish={handleAutoPolish}
+            humanTouchScore={humanTouchScore}
+            projectorMode={projectorMode}
+            onToggleProjector={() => setProjectorMode((p) => !p)}
             slideBusy={generation.slideBusy}
+            onVoiceInput={handleVoiceInput}
+            onPhotoNote={handlePhotoNote}
+            onStudentHandout={handleStudentHandout}
           />
         </section>
       ) : generation.status !== 'generating' ? (
@@ -591,6 +862,16 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
         className="hidden"
         onChange={(event) => {
           void handlePdf(event.target.files?.[0]);
+          event.target.value = '';
+        }}
+      />
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(event) => {
+          void handlePhotoFile(event.target.files?.[0]);
           event.target.value = '';
         }}
       />
