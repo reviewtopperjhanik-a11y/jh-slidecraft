@@ -93,6 +93,7 @@ export const bn: Dictionary = {
       pocketTitle: 'হাতের মুঠোয়',
       pocketBody:
         'অফলাইনেও কাজ করা ১৬:৯ স্টুডিও, Android স্টোরেজে এক্সপোর্ট, এক হাতেই চালানো যায়।',
+      bengaliFontMode: 'বাংলা ফন্ট মোড',
     },
     footer: {
       craftedBy: 'নির্মাণে',

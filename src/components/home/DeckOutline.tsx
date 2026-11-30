@@ -1,3 +1,5 @@
+import { Trash2 } from 'lucide-react';
+
 export type DeckOutlineSlideType = 'title' | 'section' | 'content' | 'conclusion';
 
 export interface DeckOutlineSlide {
@@ -7,7 +9,11 @@ export interface DeckOutlineSlide {
   bulletCount?: number;
 }
 
-export function DeckOutline({ slides }: { slides: DeckOutlineSlide[] }) {
+export function DeckOutline({ slides, onReorder, onDelete }: {
+  slides: DeckOutlineSlide[];
+  onReorder?: (fromIndex: number, toIndex: number) => void;
+  onDelete?: (slideId: number) => void;
+}) {
   return (
     <section className="mx-auto w-full max-w-5xl px-5 pt-14 sm:px-6 sm:pt-20">
       <div className="max-w-2xl">
@@ -16,6 +22,7 @@ export function DeckOutline({ slides }: { slides: DeckOutlineSlide[] }) {
           Deck Outline
         </h2>
       </div>
+
       <div className="mt-6 space-y-2">
         {slides.map((slide) => (
           <article
@@ -27,7 +34,7 @@ export function DeckOutline({ slides }: { slides: DeckOutlineSlide[] }) {
                 className={`inline-flex size-11 items-center justify-center rounded-2xl border border-white/90 bg-gradient-to-br from-emerald-100 via-teal-50 to-white text-emerald-800`}
               >
                 <svg className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden="true">
-                  <path d="M12 2v2l2 8h4l2-8h6l2-4h-6l-2-4h-4l2 8h2v-2c0-3.3-2.7-6-6-6s-6 2.7-6 6v2H6v-2c0-3.3 2.7-6 6-6s6 2.7 6 6v2h2z"/>
+                  <path d="M12 2v2l2 8h4l2-8h6l2-8h6l2-4h-6l-2-4h-4l2 8h2v-2c0-3.3-2.7-6-6-6s-6 2.7-6 6v2H6v-2c0-3.3 2.7-6 6-6s6 2.7 6 6v2h2z"/>
                   <path d="M18 13v3a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V8h6v5h2v-5h6z"/>
                 </svg>
               </span>
@@ -37,6 +44,22 @@ export function DeckOutline({ slides }: { slides: DeckOutlineSlide[] }) {
                 </p>
                 <h3 className="mt-2 text-[14px] font-semibold tracking-[-0.02em] text-ink">{slide.title}</h3>
               </div>
+              {onDelete ? (
+                <button
+                  onClick={() => onDelete(slide.id)}
+                  className="p-1 rounded-md hover:bg-white/80 transition-colors"
+                  aria-label="Delete slide"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+              {onReorder ? (
+                <div className="size-3 hover:text-iris cursor-move" aria-label="Reorder slide">
+                  <svg className="inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                    <path d="M18 6L6 18M6 6l12 12"/>
+                  </svg>
+                </div>
+              ) : null}
             </div>
           </article>
         ))}

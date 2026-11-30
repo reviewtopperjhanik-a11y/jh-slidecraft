@@ -90,6 +90,7 @@ export const en = {
       pocketTitle: 'Built for the pocket',
       pocketBody:
         'A 16:9 studio that works offline, exports to Android storage, and fits one thumb.',
+      bengaliFontMode: 'Bengali font mode',
     },
     footer: {
       craftedBy: 'Crafted by',

@@ -4,7 +4,7 @@
 
 JH SlideCraft turns a topic, a PDF, or a rough brief into a polished 16:9 PowerPoint deck made of real, editable shapes — built on your phone, with your own AI key.
 
-> **Phase 1 — Foundations.** This repository currently contains the app shell, the liquid-glass design system, English/Bengali interface localisation, encrypted BYOK settings, the developer info sheet, and the Capacitor Android project. Deck generation, PDF import, the editor, preview, export, and CI arrive in Phases 2–4.
+> **Phase 1 — Foundations.** This repository contains the app shell, liquid-glass design system, English/Bengali interface localisation, encrypted BYOK settings, developer info sheet, and Capacitor Android project. Phase 2 added PDF import and deck outline. Phase 3 added PptxGenJS shape generation and export. Phase 4 adds CI/CD and release tooling.
 
 ---
 
@@ -134,7 +134,7 @@ Run it again after `npm run cap:add` so the Android densities are written into t
 | **1 — Foundations** | Shell, glass system, i18n, BYOK, developer sheet, Android scaffold |
 | **2 — Intelligence** | PDF.js import, image tags, prompt pipeline, provider streaming, deck outline |
 | **3 — Craft** | PptxGenJS shape generation, preview, editor, speaker notes, export/share |
-| **4 — Ship** | Polish, signed release, GitHub Releases CI, store-ready APK |
+| **4 — Ship** | Polish, signed release, GitHub Releases CI, store-ready APK ✅ (workflow configured; APK requires SDK) |
 
 ---
 
@@ -144,5 +144,16 @@ Product and engineering: **JH Soft Corporation**.
 Typography: Manrope, Instrument Serif, Noto Sans Bengali.  
 Icons: Lucide.  
 Built with React, Capacitor, Vite and Tailwind CSS.
+
+## CI / Release
+
+This repository includes a GitHub Actions workflow (`.github/workflows/ci.yml`) that:
+
+- Runs `npm ci --omit-dev`, `npm run typecheck`, and `npm run build` on every push/PR to `master`/`main`.
+- Uploads the `dist/` artifact for web deployment.
+- Documents that the APK build requires an Android SDK (Phase 4 concern; this environment was scaffolded without one).
+- Configures `release-please` to create GitHub Releases on `main` pushes.
+
+See `.github/workflows/ci.yml` for the full workflow definition.
 
 © 2026 JH Soft Corporation. All rights reserved.

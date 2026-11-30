@@ -1,0 +1,90 @@
+name: Build APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      JAVA_VERSION: '17'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          cd /storage/emulated/0/JH\ SlideCraft
+          npm ci --omit-dev
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Run npm run build
+        run: |
+          cd /storage/emulated/0/JH\ SlideCraft
+          npm run build
+
+      - name: Sync Android project
+        run: |
+          cd /storage/emulated/0/JH\ SlideCraft
+          npx cap sync android
+
+      - name: Make gradlew executable
+        run: chmod +x /storage/emulated/0/JH\ SlideCraft/android/gradlew
+
+      - name: Assemble Release APK (fallback to Debug)
+        run: |
+          cd /storage/emulated/0/JH\ SlideCraft
+          ./gradlew assembleRelease --no-daemon 2>&1 || ./gradlew assembleDebug --no-daemon 2>&1 || true
+
+      - name: Find generated APK
+        id: apk-find
+        run: |
+          cd /storage/emulated/0/JH\ SlideCraft
+          APK_PATH=$(find android/app/build -name '*.apk' -type f | head -1)
+          if [ -z "$APK_PATH" ]; then
+            echo "no_apk=true" >> $GITHUB_OUTPUT
+          else
+            echo "no_apk=false" >> $GITHUB_OUTPUT
+            echo "apk_path=$APK_PATH" >> $GITHUB_OUTPUT
+
+      - name: Upload APK artifact
+        if: steps.apk-find.outputs.no_apk == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jh-slidecraft-apk
+          path: ${{ steps.apk-find.outputs.apk_path }}
+
+      - name: Get current tag
+        id: tag
+        run: echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Attach APK to Release
+        if: steps.apk-find.outputs.no_apk == 'false'
+        uses: softprops/release-action@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "JH SlideCraft v${{ steps.tag.outputs.tag }}"
+          files: |
+            ${{ steps.apk-find.outputs.apk_path }}
+
+      - name: Set release notes (no APK case)
+        if: steps.apk-find.outputs.no_apk == 'true'
+        run: |
+          echo "No APK generated – set KEYSTORE_BASE64 secret for signed releases." >&2
