@@ -138,7 +138,8 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
       <div className="flex items-center gap-3 rounded-2xl border border-white/90 bg-white/60 p-3.5 shadow-[0_1px_0_rgba(255,255,255,0.95)_inset]">
         <BrandLockup markSize={46} wordmarkClassName="text-[20px]" />
         <div className="ml-auto text-right">
-          <p className="text-[11px] font-semibold text-ink-soft">v{APP.version}</p>
+          <p className="text-[11px] font-semibold text-ink">{APP.company}</p>
+          <p className="text-[11px] font-semibold text-ink-soft">{t.settings.about.version} · v{APP.version}</p>
           <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-muted">
             <Sparkles className="size-2.5 text-iris" aria-hidden="true" />
             {t.settings.about.channelValue}

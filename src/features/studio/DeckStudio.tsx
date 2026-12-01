@@ -22,6 +22,7 @@ import {
   TemplateSyncError,
 } from '@/lib/template-sync';
 import { useGeneration } from '@/lib/useGeneration';
+import { createTemplateDeck } from '@/lib/template-preview';
 import { buildElementsForSlide } from './slide-elements';
 import { DeckPreview } from './DeckPreview';
 import { EditorPage } from './EditorPage';
@@ -60,7 +61,7 @@ function computeHumanTouchScore(slides: GeneratedSlide[]): number {
   return Math.min(score, 100);
 }
 
-export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: () => void; studioMode?: 'ai' | 'manual' }) {
+export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }: { onBackToHub?: () => void; studioMode?: 'ai' | 'manual'; initialTemplateId?: string }) {
   const { t } = useI18n();
   const toast = useToast();
   const { activeProvider, meta, models, getKey } = useByok();
@@ -77,7 +78,9 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: (
   const [referenceImage, setReferenceImage] = useState<ReferenceImage | null>(null);
   const [language, setLanguage] = useState<DeckLanguageId>(deckLanguage);
   const [slideCount, setSlideCount] = useState(10);
-  const [theme, setTheme] = useState<ThemeId>('editorial');
+  const [theme, setTheme] = useState<ThemeId>(() =>
+    initialTemplateId && getTemplate(initialTemplateId) ? initialTemplateId : 'editorial',
+  );
   const [templates, setTemplates] = useState<TemplateDefinition[]>(() => listTemplates());
   const [syncingTemplates, setSyncingTemplates] = useState(false);
   const [templateSync, setTemplateSync] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -112,20 +115,33 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: (
     return language;
   }, [customDeckLanguage, language]);
 
-  // Manual mode: create a blank deck and open the editor directly.
+  // Manual mode: a blank deck, or the chosen template's four designed slides,
+  // loaded straight into the editor.
   useEffect(() => {
     if (studioMode !== 'manual') return;
     let cancelled = false;
     async function createManual() {
-      const deck = await generation.createBlankDeck({
-        mode: 'topic',
-        topic: '',
-        content: '',
-        slideCount: 1,
-        language: outputLanguage || 'en',
-        theme: 'editorial',
-        images: [],
-      });
+      const template = initialTemplateId ? getTemplate(initialTemplateId) : undefined;
+      let deck: GeneratedDeck | null = null;
+      if (template) {
+        const sample = createTemplateDeck(template, outputLanguage === 'bn' ? 'bn' : 'en');
+        try {
+          await generation.applyDeck(sample);
+        } catch {
+          // Keep the designed slides even if the PPTX pre-render fails.
+        }
+        deck = sample;
+      } else {
+        deck = await generation.createBlankDeck({
+          mode: 'topic',
+          topic: '',
+          content: '',
+          slideCount: 1,
+          language: outputLanguage || 'en',
+          theme: 'editorial',
+          images: [],
+        });
+      }
       if (cancelled || !deck) return;
       setHistory([deck]);
       setHistoryIndex(0);
@@ -134,7 +150,7 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: (
     }
     void createManual();
     return () => { cancelled = true; };
-  }, [studioMode, outputLanguage]);
+  }, [studioMode, outputLanguage, initialTemplateId]);
 
   const languageOptions = useMemo(
     () => DECK_LANGUAGES.map((option) => ({ value: option.id, label: t.settings.language.deckOptions[option.id] })),
@@ -372,15 +388,6 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: (
     await generation.generate(inputForGeneration());
   }
 
-  async function handleBlankDeck() {
-    const deck = await generation.createBlankDeck(inputForGeneration());
-    if (!deck) return;
-    setHistory([deck]);
-    setHistoryIndex(0);
-    setActiveIndex(0);
-    setPage('preview');
-  }
-
   function handleCancel() {
     generation.cancelGeneration();
     setPage('input');
@@ -519,7 +526,6 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: (
           onUpdateTags={updateTags}
           onRemoveReference={() => setReferenceImage(null)}
           onGenerate={() => void handleGenerate()}
-          onBlankDeck={() => void handleBlankDeck()}
         />
       ) : null}
 

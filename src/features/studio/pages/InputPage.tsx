@@ -60,7 +60,6 @@ export interface InputPageProps {
   onUpdateTags: (id: string, value: string) => void;
   onRemoveReference: () => void;
   onGenerate: () => void;
-  onBlankDeck: () => void;
 }
 
 export function InputPage(props: InputPageProps) {
@@ -72,7 +71,7 @@ export function InputPage(props: InputPageProps) {
     onTopicChange, onContentChange, onLanguageChange, onSlideCountChange, onThemeChange,
     onSyncTemplates, onClearRemoteTemplates,
     onImages, onReference, onPdf, onPhotoNote, onVoice, onRemoveImage, onUpdateTags,
-    onRemoveReference, onGenerate, onBlankDeck,
+    onRemoveReference, onGenerate,
   } = props;
 
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -311,7 +310,6 @@ export function InputPage(props: InputPageProps) {
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
           <p className="text-[11.5px] text-muted">{t.studio.controls.themeHint}</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={onBlankDeck}>{t.studio.generate.blank}</Button>
             <Button size="lg" leadingIcon={<WandSparkles className="size-4" />} disabled={!canGenerate} loading={generating} loadingLabel={t.studio.generate.busy} onClick={onGenerate}>
               {connected ? t.studio.generate.button : t.studio.generate.noKey}
             </Button>

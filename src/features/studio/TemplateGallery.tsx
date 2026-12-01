@@ -4,55 +4,20 @@ import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import {
   TEMPLATE_CATEGORY_ORDER,
-  type DeckTheme,
   type TemplateDefinition,
   type ThemeCategory,
 } from '@/config/themes';
 import type { Dictionary } from '@/i18n/en';
+import { useI18n } from '@/i18n/useI18n';
 import { cn } from '@/lib/cn';
+import { createTemplateCoverDeck } from '@/lib/template-preview';
+import { SlideCanvas } from './SlideCanvas';
 
 type TemplateFilter = 'all' | ThemeCategory | 'synced';
 
 export interface TemplateSyncNote {
   tone: 'ok' | 'error';
   text: string;
-}
-
-function MiniSlide({ palette }: { palette: DeckTheme }) {
-  return (
-    <span
-      className="relative block h-16 w-full overflow-hidden rounded-lg border border-black/5"
-      style={{ backgroundColor: `#${palette.background}` }}
-      aria-hidden="true"
-    >
-      <span
-        className="absolute inset-y-0 left-0 block w-1"
-        style={{ backgroundColor: `#${palette.accent}` }}
-      />
-      <span
-        className="absolute left-2.5 top-2.5 block w-10 rounded-full"
-        style={{ backgroundColor: `#${palette.accent}`, height: 3 }}
-      />
-      <span className="absolute left-2.5 right-2.5 top-6 block space-y-1">
-        <span
-          className="block h-1.5 w-[72%] rounded-full"
-          style={{ backgroundColor: `#${palette.text}`, opacity: 0.78 }}
-        />
-        <span
-          className="block h-1.5 w-[54%] rounded-full"
-          style={{ backgroundColor: `#${palette.muted}`, opacity: 0.6 }}
-        />
-      </span>
-      <span
-        className="absolute bottom-2 left-2.5 right-2.5 block rounded-md"
-        style={{ backgroundColor: `#${palette.surface}`, height: 14 }}
-      />
-      <span
-        className="absolute bottom-2.5 right-3 block rounded-full"
-        style={{ backgroundColor: `#${palette.accentSoft}`, height: 6, width: 18 }}
-      />
-    </span>
-  );
 }
 
 export function TemplateTrigger({
@@ -144,6 +109,15 @@ export function TemplateGallery({
 }) {
   const [filter, setFilter] = useState<TemplateFilter>('all');
   const remoteCount = templates.filter((item) => item.remote).length;
+  const { lang } = useI18n();
+
+  const covers = useMemo(() => {
+    const decks: Record<string, ReturnType<typeof createTemplateCoverDeck>> = {};
+    for (const template of templates) {
+      decks[template.id] = createTemplateCoverDeck(template, lang);
+    }
+    return decks;
+  }, [templates, lang]);
 
   const filters = useMemo<Array<{ id: TemplateFilter; label: string }>>(() => {
     const chips: Array<{ id: TemplateFilter; label: string }> = [
@@ -215,6 +189,8 @@ export function TemplateGallery({
       <div className="mt-2 grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-3 lg:grid-cols-4">
         {visible.map((template) => {
           const selected = template.id === value;
+          const coverDeck = covers[template.id];
+          const cover = coverDeck?.slides[0];
           return (
             <button
               key={template.id}
@@ -229,7 +205,9 @@ export function TemplateGallery({
                   : 'border-slate-200 hover:border-slate-300',
               )}
             >
-              <MiniSlide palette={template.palette} />
+              <span className="relative block aspect-[16/9] w-full overflow-hidden rounded-lg border border-black/5 bg-slate-50">
+                {cover && coverDeck ? <SlideCanvas slide={cover} deck={coverDeck} /> : null}
+              </span>
               <span className="mt-1.5 flex items-center gap-1">
                 <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">
                   {template.name}

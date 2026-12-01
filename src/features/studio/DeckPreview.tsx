@@ -134,7 +134,7 @@ export function DeckPreview({
       const end = Math.min(start + perPresenter, slideCount);
       if (start < end) {
         nextAssignments.push({
-          presenter: `Presenter ${index + 1}`,
+          presenter: t.studio.preview.presenterLabel(index + 1),
           slides: Array.from({ length: end - start }, (_, offset) => start + offset + 1),
           whatsappNote: '',
         });

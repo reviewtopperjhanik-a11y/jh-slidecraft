@@ -34,7 +34,7 @@ export function SettingsPage({
   ];
 
   return (
-    <div className="flex min-h-dvh flex-col bg-white">
+    <div className="flex min-h-dvh flex-col justify-start bg-white">
       <header className="glass-header sticky top-0 z-40" style={{ paddingTop: 'var(--safe-top)' }}>
         <div className="mx-auto flex h-[58px] w-full max-w-6xl items-center gap-2 px-3 sm:h-[64px] sm:px-6">
           <button
@@ -101,30 +101,21 @@ export function SettingsPage({
           </div>
         </div>
 
-        <div
-          id="settings-panel-ai"
-          role="tabpanel"
-          aria-labelledby="settings-tab-ai"
-          hidden={tab !== 'ai'}
-        >
-          <AiEnginePanel onKeySaved={onKeySaved} />
-        </div>
-        <div
-          id="settings-panel-language"
-          role="tabpanel"
-          aria-labelledby="settings-tab-language"
-          hidden={tab !== 'language'}
-        >
-          <LanguagePanel />
-        </div>
-        <div
-          id="settings-panel-about"
-          role="tabpanel"
-          aria-labelledby="settings-tab-about"
-          hidden={tab !== 'about'}
-        >
-          <AboutPanel onOpenDeveloper={onOpenDeveloper} />
-        </div>
+        {tab === 'ai' ? (
+          <div id="settings-panel-ai" role="tabpanel" aria-labelledby="settings-tab-ai">
+            <AiEnginePanel onKeySaved={onKeySaved} />
+          </div>
+        ) : null}
+        {tab === 'language' ? (
+          <div id="settings-panel-language" role="tabpanel" aria-labelledby="settings-tab-language">
+            <LanguagePanel />
+          </div>
+        ) : null}
+        {tab === 'about' ? (
+          <div id="settings-panel-about" role="tabpanel" aria-labelledby="settings-tab-about">
+            <AboutPanel onOpenDeveloper={onOpenDeveloper} />
+          </div>
+        ) : null}
       </div>
     </div>
   );

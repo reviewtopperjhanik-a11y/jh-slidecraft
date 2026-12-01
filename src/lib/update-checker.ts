@@ -72,7 +72,7 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
 
   try {
     const response = await getJson<GitHubRelease>(
-      'https://api.github.com/repos/jhsoftcorporation/jh-slidecraft/releases/latest',
+      'https://api.github.com/repos/reviewtopperjhanik-a11y/jh-slidecraft/releases/latest',
       { Accept: 'application/vnd.github+json' },
       10_000,
     );

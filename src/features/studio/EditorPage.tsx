@@ -495,7 +495,7 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
             />
           </div>
           <ColorField label={t.studio.editor.color} value={(selected as TextSlideElement).color} onChange={(color) => updateElement({ ...selected, color } as TextSlideElement)} />
-          <ColorField label={t.studio.editor.textBackground} value={(selected as TextSlideElement).backgroundColor ?? ''} onChange={(backgroundColor) => updateElement({ ...selected, backgroundColor } as TextSlideElement)} allowClear />
+          <ColorField label={t.studio.editor.textBackground} value={(selected as TextSlideElement).backgroundColor ?? ''} onChange={(backgroundColor) => updateElement({ ...selected, backgroundColor } as TextSlideElement)} allowClear clearLabel={t.common.clear} />
         </>
       ) : null}
 
@@ -944,12 +944,14 @@ function ColorField({
   onChange,
   disabled,
   allowClear,
+  clearLabel,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   allowClear?: boolean;
+  clearLabel?: string;
 }) {
   return (
     <label className="block">
@@ -964,7 +966,7 @@ function ColorField({
         />
         <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} placeholder={allowClear ? '—' : undefined} className="min-w-0 flex-1 border-none bg-transparent font-mono text-[12px] outline-none" />
         {allowClear && value ? (
-          <button type="button" onClick={() => onChange('')} className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Clear">
+          <button type="button" onClick={() => onChange('')} className="rounded-lg p-1 text-muted hover:text-ink" aria-label={clearLabel ?? 'Clear'}>
             <X className="size-3.5" />
           </button>
         ) : null}

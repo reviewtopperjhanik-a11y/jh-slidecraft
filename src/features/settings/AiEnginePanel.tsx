@@ -259,6 +259,31 @@ export function AiEnginePanel({ onKeySaved }: { onKeySaved?: () => void } = {}) 
       </div>
 
       <div className="space-y-4">
+        {custom ? (
+          <TextField
+            label={t.settings.ai.customModel}
+            value={modelInput}
+            onChange={(event) => updateModel(event.target.value)}
+            placeholder={provider.defaultModel}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            dir="ltr"
+            aria-invalid={formError === 'empty_model' ? true : undefined}
+            className="font-mono text-[13px]"
+            hint={t.settings.ai.modelHelper}
+          />
+        ) : (
+          <SelectField
+            label={t.settings.ai.modelLabel}
+            value={custom ? CUSTOM_VALUE : modelInput}
+            onChange={(event) => handleModelSelect(event.target.value)}
+            options={modelOptions}
+            aria-invalid={formError === 'empty_model' ? true : undefined}
+            hint={t.settings.ai.modelHelper}
+          />
+        )}
+
         <TextField
           label={t.settings.ai.keyLabel}
           type={showKey ? 'text' : 'password'}
@@ -322,31 +347,6 @@ export function AiEnginePanel({ onKeySaved }: { onKeySaved?: () => void } = {}) 
             )
           }
         />
-
-        {custom ? (
-          <TextField
-            label={t.settings.ai.customModel}
-            value={modelInput}
-            onChange={(event) => updateModel(event.target.value)}
-            placeholder={provider.defaultModel}
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            dir="ltr"
-            aria-invalid={formError === 'empty_model' ? true : undefined}
-            className="font-mono text-[13px]"
-            hint={t.settings.ai.modelHelper}
-          />
-        ) : (
-          <SelectField
-            label={t.settings.ai.modelLabel}
-            value={custom ? CUSTOM_VALUE : modelInput}
-            onChange={(event) => handleModelSelect(event.target.value)}
-            options={modelOptions}
-            aria-invalid={formError === 'empty_model' ? true : undefined}
-            hint={t.settings.ai.modelHelper}
-          />
-        )}
 
         {formError ? (
           <div

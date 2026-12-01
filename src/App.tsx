@@ -15,12 +15,14 @@ import { useBackHandler } from '@/lib/back-navigation';
 const SKIP_SPLASH =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('skipSplash');
 
+type AppView = 'hub' | 'studio' | 'settings' | 'developer' | 'template-gallery' | 'template-preview';
+
 export default function App() {
   const { ready: settingsReady } = useSettings();
   const { ready: byokReady } = useByok();
   const [phase, setPhase] = useState(0); // 0=splash, 1=leaving, 2=ready
   const [minElapsed, setMinElapsed] = useState(false);
-  const [view, setView] = useState<'hub' | 'studio' | 'settings' | 'developer' | 'template-gallery' | 'template-preview'>('hub');
+  const [view, setView] = useState<AppView>('hub');
   const [studioMode, setStudioMode] = useState<'ai' | 'manual'>('ai');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
 
@@ -76,46 +78,15 @@ export default function App() {
     setView('studio');
   }
 
+  const fullScreen =
+    view === 'settings' ||
+    view === 'developer' ||
+    view === 'template-gallery' ||
+    view === 'template-preview';
+
   return (
     <div data-entered={phase !== 0 ? 'true' : 'false'}>
       <AmbientBackdrop />
-      <div
-        className="app-shell flex min-h-dvh flex-col"
-        aria-hidden={phase < 2 ? undefined : false}
-        inert={phase < 2}
-      >
-        <AppHeader
-          view="studio"
-          onNavigate={() => setView('studio')}
-          onOpenSettings={() => setView('settings')}
-        />
-        {view === 'hub' ? (
-          <HomeHub
-            onCreateAI={() => { setStudioMode('ai'); setView('studio'); }}
-            onCreateManual={() => { setStudioMode('manual'); setView('studio'); }}
-            onUseTemplate={() => setView('template-gallery')}
-          />
-        ) : null}
-        {view === 'studio' ? (
-          <DeckStudio onBackToHub={() => setView('hub')} studioMode={studioMode} />
-        ) : null}
-        {view === 'template-gallery' ? (
-          <TemplateGalleryPage
-            onSelectTemplate={(id) => { setSelectedTemplateId(id); setView('template-preview'); }}
-            onClose={() => setView('hub')}
-          />
-        ) : null}
-        {view === 'template-preview' && selectedTemplateId ? (
-          <TemplatePreviewPage
-            templateId={selectedTemplateId}
-            onClose={() => setView('template-gallery')}
-            onUseWithAI={handleUseTemplateWithAI}
-            onEditManually={handleEditTemplateManually}
-          />
-        ) : null}
-      </div>
-
-      {phase !== 2 ? <SplashScreen leaving={phase === 1} /> : null}
 
       {view === 'settings' ? (
         <SettingsPage
@@ -127,8 +98,57 @@ export default function App() {
       ) : null}
 
       {view === 'developer' ? (
-        <DeveloperModal open onClose={() => setView('hub')} onBackToSettings={() => setView('hub')} />
+        <DeveloperModal open onClose={() => setView('hub')} onBackToSettings={() => setView('settings')} />
       ) : null}
+
+      {view === 'template-gallery' ? (
+        <TemplateGalleryPage
+          onSelectTemplate={(id) => {
+            setSelectedTemplateId(id);
+            setView('template-preview');
+          }}
+          onClose={() => setView('hub')}
+        />
+      ) : null}
+
+      {view === 'template-preview' && selectedTemplateId ? (
+        <TemplatePreviewPage
+          templateId={selectedTemplateId}
+          onClose={() => setView('template-gallery')}
+          onUseWithAI={handleUseTemplateWithAI}
+          onEditManually={handleEditTemplateManually}
+        />
+      ) : null}
+
+      {!fullScreen ? (
+        <div
+          className="app-shell flex min-h-dvh flex-col"
+          aria-hidden={phase < 2 ? undefined : false}
+          inert={phase < 2}
+        >
+          <AppHeader
+            view="studio"
+            onNavigate={() => setView('studio')}
+            onOpenSettings={() => setView('settings')}
+          />
+          {view === 'hub' ? (
+            <HomeHub
+              onCreateAI={() => { setSelectedTemplateId(null); setStudioMode('ai'); setView('studio'); }}
+              onCreateManual={() => { setSelectedTemplateId(null); setStudioMode('manual'); setView('studio'); }}
+              onUseTemplate={() => setView('template-gallery')}
+            />
+          ) : null}
+          {view === 'studio' ? (
+            <DeckStudio
+              onBackToHub={() => setView('hub')}
+              studioMode={studioMode}
+              initialTemplateId={selectedTemplateId ?? undefined}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {phase !== 2 ? <SplashScreen leaving={phase === 1} /> : null}
     </div>
   );
 }

@@ -60,9 +60,12 @@ function writeFile(path, content) {
 }
 
 function updateAppTs(content, version) {
-  // Replace __APP_VERSION__ with the literal version string so the
-  // correct version is present even without a Vite build pass.
-  return content.replace(/__APP_VERSION__/g, `'${version}'`);
+  // The first run replaces __APP_VERSION__ with a literal string, so later
+  // runs must target the existing `version: 'x.y.z'` field as well.
+  if (content.includes('__APP_VERSION__')) {
+    return content.replace(/__APP_VERSION__/g, `'${version}'`);
+  }
+  return content.replace(/version:\s*'[^']*'/, `version: '${version}'`);
 }
 
 function updateBuildGradle(content, versionName, versionCode) {
