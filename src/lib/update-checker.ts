@@ -1,4 +1,4 @@
-import { APP } from '@/config/app';
+import { APP, APP_VERSION } from '@/config/app';
 import { getJson } from './http';
 
 /**
@@ -68,11 +68,17 @@ function findApkAsset(release: GitHubRelease): string | null {
  * Silently swallows network errors so the app never crashes on update checks.
  */
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
-  const currentVersion = APP.version;
+  const currentVersion = APP_VERSION;
+
+  // Owner/repo are derived from APP.repoUrl in src/config/app.ts.
+  const repoPath = new URL(APP.repoUrl).pathname.split('/').filter(Boolean);
+  const owner = repoPath[0] ?? 'jhsoftcorporation';
+  const repo = repoPath[1] ?? 'jh-slidecraft';
+  const releasesUrl = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
 
   try {
     const response = await getJson<GitHubRelease>(
-      'https://api.github.com/repos/reviewtopperjhanik-a11y/jh-slidecraft/releases/latest',
+      releasesUrl,
       { Accept: 'application/vnd.github+json' },
       10_000,
     );

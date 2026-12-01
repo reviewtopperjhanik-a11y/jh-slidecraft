@@ -9,3 +9,5 @@ export const APP = {
   issuesUrl: 'https://github.com/reviewtopperjhanik-a11y/jh-slidecraft/issues',
   year: new Date().getFullYear(),
 } as const;
+
+export const APP_VERSION = APP.version;

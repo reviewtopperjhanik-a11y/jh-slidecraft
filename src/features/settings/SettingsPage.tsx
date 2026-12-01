@@ -34,7 +34,7 @@ export function SettingsPage({
   ];
 
   return (
-    <div className="flex min-h-dvh flex-col justify-start bg-white">
+    <div className="relative z-10 flex min-h-dvh flex-col justify-start bg-white pt-4">
       <header className="glass-header sticky top-0 z-40" style={{ paddingTop: 'var(--safe-top)' }}>
         <div className="mx-auto flex h-[58px] w-full max-w-6xl items-center gap-2 px-3 sm:h-[64px] sm:px-6">
           <button

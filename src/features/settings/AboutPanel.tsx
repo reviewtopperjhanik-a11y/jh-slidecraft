@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { BrandLockup } from '@/components/brand/BrandLockup';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/useToast';
-import { APP } from '@/config/app';
+import { APP, APP_VERSION } from '@/config/app';
 import { useI18n } from '@/i18n/useI18n';
 import { copyText } from '@/lib/clipboard';
 import { openExternal } from '@/lib/external';
@@ -139,7 +139,7 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
         <BrandLockup markSize={46} wordmarkClassName="text-[20px]" />
         <div className="ml-auto text-right">
           <p className="text-[11px] font-semibold text-ink">{APP.company}</p>
-          <p className="text-[11px] font-semibold text-ink-soft">{t.settings.about.version} · v{APP.version}</p>
+          <p className="text-[11px] font-semibold text-ink-soft">{t.settings.about.version} · v{APP_VERSION}</p>
           <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-muted">
             <Sparkles className="size-2.5 text-iris" aria-hidden="true" />
             {t.settings.about.channelValue}
@@ -191,7 +191,7 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
                   ? t.settings.about.updateAvailable.replace('{version}', updateState.latestVersion ?? '')
                   : updateState.status === 'error'
                     ? t.settings.about.updateError
-                    : t.settings.about.updateUpToDate.replace('{version}', APP.version)}
+                    : t.settings.about.updateUpToDate.replace('{version}', APP_VERSION)}
             </p>
             {updateState.status === 'available' && updateState.releaseNotes ? (
               <p className="mt-1 text-[11px] leading-relaxed text-muted max-w-[40ch]">
