@@ -248,6 +248,13 @@ export const bn: Dictionary = {
       diagnosticsCopied: 'ডায়াগনস্টিকস কপি হয়েছে',
       footer: 'পরিবর্তন এই ডিভাইসে নিজেই সংরক্ষিত হয়।',
       repo: 'সোর্স ও রিলিজ',
+      update: 'আপডেট দেখুন',
+      updateChecking: 'যাচাই হচ্ছে…',
+      updateUpToDate: 'সমস্ত ফিচার ও সংস্করণ v{version} আপ-টু-ডেট আছে।',
+      updateAvailable: 'সংস্করণ {version} উপলব্ধ',
+      updateDownload: 'সর্বশেষ APK ডাউনলোড করুন',
+      updateError: 'আপডেট যাচাই করতে সমস্যা হয়েছে। পরে চেষ্টা করুন।',
+      updateNoApk: 'এই রিলিজের জন্য কোনো APK অ্যাসেট পাওয়া যায়নি।',
     },
   },
   developer: {

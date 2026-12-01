@@ -245,6 +245,13 @@ export const en = {
       diagnosticsCopied: 'Diagnostics copied',
       footer: 'Changes save automatically on this device.',
       repo: 'Source & releases',
+      update: 'Check for Updates',
+      updateChecking: 'Checking…',
+      updateUpToDate: 'All features & version v{version} are up to date.',
+      updateAvailable: 'Version {version} is available',
+      updateDownload: 'Download Latest APK',
+      updateError: 'Could not check for updates. Try again later.',
+      updateNoApk: 'No APK asset found for this release.',
     },
   },
   developer: {

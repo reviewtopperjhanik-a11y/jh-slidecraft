@@ -1,5 +1,6 @@
-import { ChevronRight, Code2, Copy, FileText, GitBranch, ShieldCheck, Sparkles } from 'lucide-react';
+import { ChevronRight, Code2, Copy, FileText, GitBranch, ShieldCheck, Sparkles, Download, RefreshCw } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useState, useEffect } from 'react';
 import { BrandLockup } from '@/components/brand/BrandLockup';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/useToast';
@@ -7,6 +8,7 @@ import { APP } from '@/config/app';
 import { useI18n } from '@/i18n/useI18n';
 import { copyText } from '@/lib/clipboard';
 import { openExternal } from '@/lib/external';
+import { checkForUpdates } from '@/lib/update-checker';
 import { useDiagnostics } from './useDiagnostics';
 
 function InfoRow({
@@ -43,6 +45,46 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
   const toast = useToast();
   const collectDiagnostics = useDiagnostics();
 
+  const [updateState, setUpdateState] = useState<{
+    status: 'idle' | 'checking' | 'uptodate' | 'available' | 'error';
+    latestVersion: string | null;
+    releaseNotes: string | null;
+    apkUrl: string | null;
+    error: string | null;
+  }>({ status: 'idle', latestVersion: null, releaseNotes: null, apkUrl: null, error: null });
+
+  async function handleCheckUpdates() {
+    setUpdateState({ status: 'checking', latestVersion: null, releaseNotes: null, apkUrl: null, error: null });
+    const result = await checkForUpdates();
+    if (result.error) {
+      setUpdateState({ status: 'error', latestVersion: null, releaseNotes: null, apkUrl: null, error: result.error });
+      return;
+    }
+    if (result.hasUpdate && result.latestVersion) {
+      setUpdateState({
+        status: 'available',
+        latestVersion: result.latestVersion,
+        releaseNotes: result.releaseNotes,
+        apkUrl: result.apkUrl,
+        error: null,
+      });
+    } else {
+      setUpdateState({
+        status: 'uptodate',
+        latestVersion: null,
+        releaseNotes: null,
+        apkUrl: null,
+        error: null,
+      });
+    }
+  }
+
+  async function handleDownloadApk() {
+    if (updateState.apkUrl) {
+      await openExternal(updateState.apkUrl);
+    }
+  }
+
   async function handleDiagnostics() {
     const report = await collectDiagnostics();
     const copied = await copyText(report);
@@ -51,6 +93,40 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
       copied ? 'success' : 'error',
     );
   }
+
+  // Silent update check on mount
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      const result = await checkForUpdates();
+      if (cancelled) return;
+      if (result.error) {
+        setUpdateState({ status: 'error', latestVersion: null, releaseNotes: null, apkUrl: null, error: result.error });
+        return;
+      }
+      if (result.hasUpdate && result.latestVersion) {
+        setUpdateState({
+          status: 'available',
+          latestVersion: result.latestVersion,
+          releaseNotes: result.releaseNotes,
+          apkUrl: result.apkUrl,
+          error: null,
+        });
+      } else {
+        setUpdateState({
+          status: 'uptodate',
+          latestVersion: null,
+          releaseNotes: null,
+          apkUrl: null,
+          error: null,
+        });
+      }
+    }
+    void check();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="space-y-5">
@@ -83,6 +159,65 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
           body={t.settings.about.releasesBody}
           onClick={() => void openExternal(APP.releasesUrl)}
         />
+      </div>
+
+      {/* Update status card */}
+      <div
+        className={[
+          'rounded-2xl border p-3.5',
+          updateState.status === 'available'
+            ? 'border-emerald-900/20 bg-emerald-900/10'
+            : updateState.status === 'error'
+              ? 'border-rose-900/20 bg-rose-900/10'
+              : 'border-slate-900/8 bg-white/40',
+        ].join(' ')}
+      >
+        <div className="flex items-start gap-2.5">
+          {updateState.status === 'checking' ? (
+            <RefreshCw className="mt-0.5 size-4 shrink-0 animate-spin text-iris" aria-hidden="true" />
+          ) : updateState.status === 'available' ? (
+            <Download className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          ) : updateState.status === 'error' ? (
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-rose-600" aria-hidden="true" />
+          ) : (
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="block text-[12.5px] font-semibold text-ink">
+              {updateState.status === 'checking'
+                ? t.settings.about.updateChecking
+                : updateState.status === 'available'
+                  ? t.settings.about.updateAvailable.replace('{version}', updateState.latestVersion ?? '')
+                  : updateState.status === 'error'
+                    ? t.settings.about.updateError
+                    : t.settings.about.updateUpToDate.replace('{version}', APP.version)}
+            </p>
+            {updateState.status === 'available' && updateState.releaseNotes ? (
+              <p className="mt-1 text-[11px] leading-relaxed text-muted max-w-[40ch]">
+                {updateState.releaseNotes.length > 120 ? `${updateState.releaseNotes.slice(0, 120)}…` : updateState.releaseNotes}
+              </p>
+            ) : null}
+          </div>
+          {updateState.status === 'available' && updateState.apkUrl ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+              onClick={handleDownloadApk}
+            >
+              {t.settings.about.updateDownload}
+            </Button>
+          ) : updateState.status === 'idle' || updateState.status === 'uptodate' || updateState.status === 'error' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+              onClick={handleCheckUpdates}
+            >
+              {t.settings.about.update}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div className="space-y-2.5">

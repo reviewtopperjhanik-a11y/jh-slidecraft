@@ -39,6 +39,12 @@ jobs:
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" || true
           yes | "$SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" || true
 
+      - name: Sync version from tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG_VERSION="${GITHUB_REF#refs/tags/v}"
+          node ./scripts/sync-version.mjs --set "$TAG_VERSION"
+
       - name: Install dependencies
         run: npm ci
 
