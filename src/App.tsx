@@ -4,8 +4,10 @@ import { AppHeader } from '@/components/layout/AppHeader';
 import { SplashScreen } from '@/components/splash/SplashScreen';
 import { HomeHub } from '@/features/studio/pages/HomeHub';
 import { DeckStudio } from '@/features/studio/DeckStudio';
-import { SettingsModal } from '@/features/settings/SettingsModal';
+import { SettingsPage } from '@/features/settings/SettingsPage';
 import { DeveloperModal } from '@/features/developer/DeveloperModal';
+import { TemplateGalleryPage } from '@/features/studio/pages/TemplateGalleryPage';
+import { TemplatePreviewPage } from '@/features/studio/pages/TemplatePreviewPage';
 import { useSettings } from '@/features/settings/useSettings';
 import { useByok } from '@/features/byok/useByok';
 import { useBackHandler } from '@/lib/back-navigation';
@@ -18,7 +20,9 @@ export default function App() {
   const { ready: byokReady } = useByok();
   const [phase, setPhase] = useState(0); // 0=splash, 1=leaving, 2=ready
   const [minElapsed, setMinElapsed] = useState(false);
-  const [view, setView] = useState<'hub' | 'studio' | 'settings' | 'developer'>('hub');
+  const [view, setView] = useState<'hub' | 'studio' | 'settings' | 'developer' | 'template-gallery' | 'template-preview'>('hub');
+  const [studioMode, setStudioMode] = useState<'ai' | 'manual'>('ai');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
 
   useEffect(() => {
     if (SKIP_SPLASH) return;
@@ -41,12 +45,36 @@ export default function App() {
 
   useBackHandler(100, () => {
     if (phase < 2) return true;
-    if (view === 'hub') {
-      setView('studio');
+    if (view === 'settings' || view === 'developer') {
+      setView('hub');
       return true;
     }
+    if (view === 'template-preview') {
+      setView('template-gallery');
+      return true;
+    }
+    if (view === 'template-gallery') {
+      setView('hub');
+      return true;
+    }
+    if (view === 'hub') {
+      return false; // Allow app exit
+    }
+    // view === 'studio': let DeckStudio's handler (priority 50) handle it
     return false;
   });
+
+  function handleUseTemplateWithAI(templateId: string) {
+    setSelectedTemplateId(templateId);
+    setStudioMode('ai');
+    setView('studio');
+  }
+
+  function handleEditTemplateManually(templateId: string) {
+    setSelectedTemplateId(templateId);
+    setStudioMode('manual');
+    setView('studio');
+  }
 
   return (
     <div data-entered={phase !== 0 ? 'true' : 'false'}>
@@ -63,25 +91,38 @@ export default function App() {
         />
         {view === 'hub' ? (
           <HomeHub
-            onCreateAI={() => setView('studio')}
-            onCreateManual={() => setView('studio')}
-            onUseTemplate={() => setView('studio')}
-            onOpenSettings={() => setView('settings')}
+            onCreateAI={() => { setStudioMode('ai'); setView('studio'); }}
+            onCreateManual={() => { setStudioMode('manual'); setView('studio'); }}
+            onUseTemplate={() => setView('template-gallery')}
           />
         ) : null}
         {view === 'studio' ? (
-          <DeckStudio onOpenSettings={() => setView('settings')} />
+          <DeckStudio onBackToHub={() => setView('hub')} studioMode={studioMode} />
+        ) : null}
+        {view === 'template-gallery' ? (
+          <TemplateGalleryPage
+            onSelectTemplate={(id) => { setSelectedTemplateId(id); setView('template-preview'); }}
+            onClose={() => setView('hub')}
+          />
+        ) : null}
+        {view === 'template-preview' && selectedTemplateId ? (
+          <TemplatePreviewPage
+            templateId={selectedTemplateId}
+            onClose={() => setView('template-gallery')}
+            onUseWithAI={handleUseTemplateWithAI}
+            onEditManually={handleEditTemplateManually}
+          />
         ) : null}
       </div>
 
       {phase !== 2 ? <SplashScreen leaving={phase === 1} /> : null}
 
       {view === 'settings' ? (
-        <SettingsModal
-          open
+        <SettingsPage
           onClose={() => setView('hub')}
           initialTab="ai"
-          onOpenDeveloper={() => {}}
+          onOpenDeveloper={() => setView('developer')}
+          onKeySaved={() => setView('hub')}
         />
       ) : null}
 

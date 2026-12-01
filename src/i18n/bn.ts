@@ -50,9 +50,12 @@ export const bn: Dictionary = {
       byok: 'আপনার নিজের কী',
     },
     hub: {
-      createAI: 'AI দিয়ে তৈরি করুন',
-      createManual: 'ম্যানুয়ালি তৈরি করুন',
+      createAI: 'AI দিয়ে তৈরি করুন',
+      createAIDesc: 'একটি টপিক, পিডিএফ বা ব্রিফ থেকে ঝকঝকে ডেক তৈরি করুন।',
+      createManual: 'ম্যানুয়ালি তৈরি করুন',
+      createManualDesc: 'খালি ডেক থেকে শুরু করুন এবং প্রতিটি স্লাইড নিজে বানান।',
       useTemplate: 'টেমপ্লেট ব্যবহার করুন',
+      useTemplateDesc: '৫৪+ টেমপ্লেট ব্রাউজ করুন এবং পুরোটা প্রিভিউ দেখুন।',
     },
     template: {
       sync: 'GitHub থেকে আরও সিঙ্ক করুন',

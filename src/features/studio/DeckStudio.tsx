@@ -60,7 +60,7 @@ function computeHumanTouchScore(slides: GeneratedSlide[]): number {
   return Math.min(score, 100);
 }
 
-export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function DeckStudio({ onBackToHub, studioMode = 'ai' }: { onBackToHub?: () => void; studioMode?: 'ai' | 'manual' }) {
   const { t } = useI18n();
   const toast = useToast();
   const { activeProvider, meta, models, getKey } = useByok();
@@ -111,6 +111,30 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
     if (language === 'custom') return customDeckLanguage.trim();
     return language;
   }, [customDeckLanguage, language]);
+
+  // Manual mode: create a blank deck and open the editor directly.
+  useEffect(() => {
+    if (studioMode !== 'manual') return;
+    let cancelled = false;
+    async function createManual() {
+      const deck = await generation.createBlankDeck({
+        mode: 'topic',
+        topic: '',
+        content: '',
+        slideCount: 1,
+        language: outputLanguage || 'en',
+        theme: 'editorial',
+        images: [],
+      });
+      if (cancelled || !deck) return;
+      setHistory([deck]);
+      setHistoryIndex(0);
+      setActiveIndex(0);
+      setPage('editor');
+    }
+    void createManual();
+    return () => { cancelled = true; };
+  }, [studioMode, outputLanguage]);
 
   const languageOptions = useMemo(
     () => DECK_LANGUAGES.map((option) => ({ value: option.id, label: t.settings.language.deckOptions[option.id] })),
@@ -447,6 +471,10 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
       returnToInput();
       return true;
     }
+    if (page === 'input') {
+      onBackToHub?.();
+      return true;
+    }
     return false;
   });
 
@@ -474,7 +502,6 @@ export function DeckStudio({ onOpenSettings }: { onOpenSettings: () => void }) {
           syncingTemplates={syncingTemplates}
           templateSync={templateSync}
           customLanguage={customDeckLanguage}
-          onOpenSettings={onOpenSettings}
           onModeChange={setMode}
           onTopicChange={setTopic}
           onContentChange={setContent}

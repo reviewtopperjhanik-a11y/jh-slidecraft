@@ -62,8 +62,11 @@ export const en = {
     },
     hub: {
       createAI: 'Create with AI',
+      createAIDesc: 'Generate a polished deck from a topic, PDF, or brief.',
       createManual: 'Create Manually',
+      createManualDesc: 'Start from a blank deck and build every slide by hand.',
       useTemplate: 'Use a Template',
+      useTemplateDesc: 'Browse 54+ curated templates and preview them in full.',
     },
     template: {
       sync: 'Sync more from GitHub',

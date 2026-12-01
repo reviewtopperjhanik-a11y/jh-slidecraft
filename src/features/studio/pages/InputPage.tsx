@@ -2,7 +2,6 @@ import {
   FileText,
   ImagePlus,
   Mic,
-  Settings2,
   Sparkles,
   Upload,
   WandSparkles,
@@ -44,7 +43,6 @@ export interface InputPageProps {
   syncingTemplates: boolean;
   templateSync: TemplateSyncNote | null;
   customLanguage: string;
-  onOpenSettings: () => void;
   onModeChange: (mode: StudioInputMode) => void;
   onTopicChange: (value: string) => void;
   onContentChange: (value: string) => void;
@@ -70,7 +68,7 @@ export function InputPage(props: InputPageProps) {
     t, mode, topic, content, pdfLabel, pdfBusy, images, referenceImage,
     language, slideCount, theme, connected, providerLabel, canGenerate, generating,
     languageOptions, templates, syncingTemplates, templateSync,
-    customLanguage, onOpenSettings, onModeChange,
+    customLanguage, onModeChange,
     onTopicChange, onContentChange, onLanguageChange, onSlideCountChange, onThemeChange,
     onSyncTemplates, onClearRemoteTemplates,
     onImages, onReference, onPdf, onPhotoNote, onVoice, onRemoveImage, onUpdateTags,
@@ -103,9 +101,6 @@ export function InputPage(props: InputPageProps) {
             <span className={`size-1.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden="true" />
             {connected ? providerLabel : t.studio.engine.notConnected}
           </StatusPill>
-          <Button variant="secondary" size="sm" leadingIcon={<Settings2 className="size-3.5" />} onClick={onOpenSettings}>
-            {t.common.settings}
-          </Button>
         </div>
       </div>
 
