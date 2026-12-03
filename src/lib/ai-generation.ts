@@ -11,6 +11,7 @@ import type {
 } from '@/features/studio/types';
 import { sourceText } from '@/features/studio/types';
 import { chunkText } from './api-resilience';
+import { skillsFor } from './skills';
 import { HttpRequestError, postJson } from './http';
 
 export type GenerationStep = 'analyze' | 'outline' | 'content' | 'polish' | 'export';
@@ -53,6 +54,75 @@ interface ChatResponse {
 interface OutlinePayload {
   title?: string;
   slides?: Array<{ title?: string; type?: string }>;
+}
+
+/** Pass-0 content analysis (see `skillsFor('analyze')`). */
+interface AnalysisPayload {
+  audience?: string;
+  purpose?: string;
+  structure?: string;
+  messages?: string[];
+  charts?: Array<{ title?: string; labels?: unknown[]; values?: unknown[] }>;
+  tables?: unknown[][];
+  diagrams?: Array<{ kind?: string; items?: unknown[] }>;
+  avoid?: string[];
+}
+
+function strings(value: unknown, max: number, maxLen = 160): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, max)
+    .map((item) => item.trim().slice(0, maxLen));
+}
+
+/** Renders the analysis pass as a compact brief the later passes can honour. */
+function formatAnalysis(payload: AnalysisPayload): string {
+  const lines: string[] = [];
+  const audience = typeof payload.audience === 'string' ? payload.audience.trim().slice(0, 200) : '';
+  const purpose = typeof payload.purpose === 'string' ? payload.purpose.trim().slice(0, 200) : '';
+  const structure = typeof payload.structure === 'string' ? payload.structure.trim().slice(0, 40) : '';
+  if (audience) lines.push(`Audience: ${audience}`);
+  if (purpose) lines.push(`Purpose: ${purpose}`);
+  if (structure) lines.push(`Recommended structure: ${structure}`);
+  const messages = strings(payload.messages, 3, 200);
+  if (messages.length) lines.push(`Key messages (every slide serves one): ${messages.join(' | ')}`);
+
+  const charts = (Array.isArray(payload.charts) ? payload.charts : [])
+    .slice(0, 4)
+    .map((chart) => {
+      const title = typeof chart.title === 'string' ? chart.title.slice(0, 80) : '';
+      const labels = strings(chart.labels, 8, 40);
+      const values = Array.isArray(chart.values)
+        ? chart.values.filter((v): v is number => Number.isFinite(v)).slice(0, 8)
+        : [];
+      return labels.length >= 2 && values.length >= 2 && labels.length === values.length
+        ? `${title}: [${labels.map((l, i) => `${l}=${values[i]}`).join(', ')}]`
+        : '';
+    })
+    .filter(Boolean);
+  if (charts.length) lines.push(`Real numbers found (use as charts, never invent more):\n- ${charts.join('\n- ')}`);
+
+  const tables = (Array.isArray(payload.tables) ? payload.tables : [])
+    .slice(0, 3)
+    .map((row) => (Array.isArray(row) ? strings(row, 4, 40).join(' | ') : ''))
+    .filter((row) => row.includes('|'));
+  if (tables.length) lines.push(`Comparisons found (2-4 column tables):\n- ${tables.join('\n- ')}`);
+
+  const diagrams = (Array.isArray(payload.diagrams) ? payload.diagrams : [])
+    .slice(0, 4)
+    .map((d) => {
+      const kind = d.kind === 'pyramid' ? 'pyramid' : d.kind === 'arrow_flow' ? 'arrow_flow' : '';
+      const items = strings(d.items, 4, 40);
+      return kind && items.length >= 3 ? `${kind}: ${items.join(' → ')}` : '';
+    })
+    .filter(Boolean);
+  if (diagrams.length) lines.push(`Sequences/hierarchies found (short labels only):\n- ${diagrams.join('\n- ')}`);
+
+  const avoid = strings(payload.avoid, 5, 160);
+  if (avoid.length) lines.push(`Watch out: ${avoid.join('; ')}`);
+
+  return lines.join('\n');
 }
 
 interface ContentPayload {
@@ -662,11 +732,45 @@ When you see [DIAGRAM: arrow_flow] → use "arrow_flow" layout for that slide (s
 [DIAGRAM: code] → use "code" layout (code snippets, technical examples).
 If no directive, choose the most appropriate layout. Vary layouts - never use the same advanced layout twice in a row.`;
 
+  // Pass 0 — analyse before building. The bundled Content Analysis skill
+  // tells the model to classify the material (audience, purpose, structure
+  // type, real numbers, sequences) so later passes choose layouts from
+  // evidence instead of guessing.
+  onProgress({ step: 'analyze', percent: 6, currentText: 'Analysing your content…' });
+  let analysisBrief = '';
+  try {
+    const analysisPayload = await jsonPass<AnalysisPayload>(
+      credentials,
+      `${skillsFor('analyze')}
+Analyse the source material below for a ${count}-slide presentation. Return strict JSON with this shape:
+{"audience": string, "purpose": string, "structure": "narrative|report|pitch|lecture|technical", "messages": string[], "charts": [{"title": string, "labels": string[], "values": number[]}], "tables": string[][], "diagrams": [{"kind": "arrow_flow|pyramid", "items": string[]}], "avoid": string[]}.
+Rules:
+- "messages": the three (or fewer) things the audience must remember.
+- "charts": ONLY genuine numeric trends from the source (2+ real labelled numbers). Never invent values; return [] when the source has none.
+- "tables": ONLY structured 2-4 column comparisons; header row first. [] when absent.
+- "diagrams": ONLY 3-4 step sequences or 3-4 level hierarchies where every item is ≤4 words. [] when absent.
+- "avoid": content traps you noticed (missing evidence, overloaded sections, mixed-language labels).
+${shared}
+
+Source:
+${source}`,
+      images,
+      input.referenceImage,
+      '{"audience":string,"purpose":string,"structure":"narrative|report|pitch|lecture|technical","messages":[string],"charts":[{"title":string,"labels":[string],"values":[number]}],"tables":[[string]],"diagrams":[{"kind":"arrow_flow|pyramid","items":[string]}],"avoid":[string]}',
+      signal,
+    );
+    analysisBrief = formatAnalysis(analysisPayload);
+  } catch (error) {
+    if (isCancelled(error)) throw error;
+    // Analysis is an enhancement: a failed pass must not block generation.
+    analysisBrief = '';
+  }
   onProgress({ step: 'outline', percent: 12, currentText: 'Planning the outline…' });
   const outlinePayload = await jsonPass<OutlinePayload>(
     credentials,
     `${DESIGN_SKILL}
-Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${layoutTypes}"}]}. ${shared}${diagramInstruction}\n\nSource:\n${source}`,
+${skillsFor('outline')}
+${analysisBrief ? `CONTENT ANALYSIS (from the previous pass — honour it):\n${analysisBrief}\n\n` : ''}Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${layoutTypes}"}]}. ${shared}${diagramInstruction}\n\nSource:\n${source}`,
     images,
     input.referenceImage,
     `{"title":string,"slides":[{"title":string,"type":"${layoutTypes}"}]}`,
@@ -680,7 +784,7 @@ Create a presentation outline. Return strict JSON with this shape: {"title": str
   const contentPayload = await jsonPass<ContentPayload>(
     credentials,
     `${DESIGN_SKILL}
-Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[], "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+${analysisBrief ? `CONTENT ANALYSIS (honour it — use its numbers, tables and sequences verbatim where they fit):\n${analysisBrief}\n\n` : ''}Write the content for this outline. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "imageTags": string[], "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
 Include complete, rich content. Keep each bullet to at most ${MAX_CONTENT_WORDS} words and use at most ${MAX_CONTENT_BULLETS} bullets per content slide so the layout keeps its whitespace. Every important argument, example, number and definition from the source must still appear — move detail into speaker notes rather than crowding the slide. Write 2-4 useful speaker-note sentences.
 For pyramid and arrow_flow slides: only short labels (max ${MAX_DIAGRAM_WORDS} words, max ${MAX_DIAGRAM_ITEMS} items) — never sentences.
 For table slides: include "tableRows" as array of string arrays (header row first) with 2-4 columns and at most ${MAX_TABLE_ROWS} rows.
@@ -707,6 +811,7 @@ ${source}`,
   const polishPayload = await jsonPass<PolishPayload>(
     credentials,
     `${DESIGN_SKILL}
+${skillsFor('polish')}
 Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
 Tighten wording without dropping important content; keep every substantive bullet (up to ${MAX_CONTENT_BULLETS} per content slide, ${MAX_CONTENT_WORDS} words each), rows, values and code lines. Set imageIndex to a valid catalog index or null.
 Re-check every "layout" against the DESIGN SKILL: a pyramid or arrow_flow tier/step must stay a ${MAX_DIAGRAM_WORDS}-word-or-shorter label, a table must stay 2-${MAX_TABLE_COLUMNS} columns, a chart needs real numbers. Otherwise use "content".
@@ -803,9 +908,3 @@ ${source}`,
     codeSnippet: raw.codeSnippet,
   };
 }
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               Rows: raw.tableRows,
-    chartData: raw.chartData,
-    codeSnippet: raw.codeSnippet,
-  };
-}
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          
