@@ -392,6 +392,7 @@ export const en = {
       cancel: 'Cancel generation',
       ready: 'Deck ready',
       steps: {
+        analyze: 'Analysing your content',
         outline: 'Outline & structure',
         content: 'Content & humanizer',
         shapes: 'Native shapes & charts',

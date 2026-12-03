@@ -3,9 +3,10 @@ import { Button } from '@/components/ui/Button';
 import type { Dictionary } from '@/i18n/en';
 import type { GenerationStep } from '@/lib/ai-generation';
 
-const STEP_ORDER: GenerationStep[] = ['outline', 'content', 'polish', 'export'];
+const STEP_ORDER: GenerationStep[] = ['analyze', 'outline', 'content', 'polish', 'export'];
 
 const STEP_LABELS: Record<GenerationStep, keyof Dictionary['studio']['loading']['steps']> = {
+  analyze: 'analyze',
   outline: 'outline',
   content: 'content',
   polish: 'shapes',

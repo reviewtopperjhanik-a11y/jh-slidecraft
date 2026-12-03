@@ -184,5 +184,30 @@ for (const def of packDefs) {
   }
 }
 
+// --- design skills: bundled markdown must load and reach the prompts ---
+import { DESIGN_SKILLS, skillsFor } from '@/lib/skills';
+
+if (DESIGN_SKILLS.length !== 3) {
+  console.log('BAD skill count', DESIGN_SKILLS.length);
+  fail++;
+}
+for (const skill of DESIGN_SKILLS) {
+  if (skill.body.length < 400) {
+    console.log('BAD skill body', skill.id, skill.body.length);
+    fail++;
+  }
+  if (!skill.body.includes('\n')) {
+    console.log('BAD skill not markdown', skill.id);
+    fail++;
+  }
+}
+for (const phase of ['analyze', 'outline', 'polish'] as const) {
+  const text = skillsFor(phase);
+  if (text.length < 400) {
+    console.log('BAD skillsFor', phase, text.length);
+    fail++;
+  }
+}
+
 console.log(fail === 0 ? 'SMOKE OK' : `SMOKE FAILED: ${fail}`);
 if (fail) process.exit(1);

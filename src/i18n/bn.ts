@@ -396,6 +396,7 @@ export const bn: Dictionary = {
       cancel: 'তৈরি বাতিল করুন',
       ready: 'ডেক প্রস্তুত',
       steps: {
+        analyze: 'আপনার কন্টেন্ট বিশ্লেষণ',
         outline: 'খসড়া ও কাঠামো',
         content: 'বিষয়বস্তু ও হিউম্যানাইজার',
         shapes: 'নেটিভ শেপ ও চার্ট',
