@@ -1,5 +1,5 @@
 import { writeFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 
@@ -22,6 +22,7 @@ import JSZip from 'jszip';
 const YOUCLAW_INDEX = 'https://raw.githubusercontent.com/OtterMind/youclaw/main/index.json';
 
 const BUNDLE_COUNT = 50; // bundle top 50+ locally
+const PACK_COUNT = 12; // real templates served by the remote pack
 
 const SLIDE_W = 1280;
 const SLIDE_H = 720;
@@ -112,6 +113,12 @@ function parseTheme(themeXml) {
       theme[tag] = color;
     }
   }
+  // Body typeface: minorFont is what body copy uses; fall back to majorFont.
+  // Theme references like "+mj-lt" are unusable — skip them.
+  const fontRe = /<a:minorFont>[\s\S]*?<a:latin[^>]*typeface="([^"]*)"/.exec(themeXml)
+    || /<a:majorFont>[\s\S]*?<a:latin[^>]*typeface="([^"]*)"/.exec(themeXml);
+  const font = fontRe?.[1]?.trim();
+  if (font && !font.startsWith('+') && !/^Theme/i.test(font)) theme.font = font;
   return theme;
 }
 
@@ -528,15 +535,27 @@ async function parseSlideLayouts(zip, size, theme, phMap) {
   const layoutPaths = Object.keys(zip.files).filter(
     (p) => p.startsWith('ppt/slideLayouts/') && p.endsWith('.xml') && !p.endsWith('.rels'),
   );
+  // Background inherited from the layout/master when the slide has no <p:bg>.
+  let inheritedBg = null;
   for (const lp of layoutPaths.slice(0, 12)) {
     const xml = await zip.file(lp).async('string');
-    const { elements } = parseShapes(xml, size, theme, `layout-${lp.split('/').pop()}`, phMap);
+    const { elements, background } = parseShapes(xml, size, theme, `layout-${lp.split('/').pop()}`, phMap);
+    if (!inheritedBg && background) inheritedBg = background;
     // Keep decorative shapes (no text) as master shapes
     for (const el of elements) {
       if ((el.type === 'shape') && !el.text) layoutElements.push(el);
     }
   }
-  return layoutElements;
+  if (!inheritedBg) {
+    const masterPath = Object.keys(zip.files).find(
+      (p) => p.startsWith('ppt/slideMasters/') && p.endsWith('.xml') && !p.endsWith('.rels'),
+    );
+    if (masterPath) {
+      const xml = await zip.file(masterPath).async('string').catch(() => null);
+      if (xml) inheritedBg = parseShapes(xml, size, theme, 'master', phMap).background;
+    }
+  }
+  return { elements: layoutElements, background: inheritedBg };
 }
 
 /* ------------------------- PPTX ------------------------- */
@@ -582,6 +601,10 @@ export async function parsePptx(buffer, id, name, category) {
     });
 
   const phMap = await buildPlaceholderMap(zip, size);
+  // Layouts first: their decorative shapes and inherited background apply to
+  // every slide that does not declare its own <p:bg>.
+  const { elements: masterShapes, background: inheritedBg } = await parseSlideLayouts(zip, size, theme, phMap);
+
   const parsed = [];
   for (let i = 0; i < allSlidePaths.length; i++) {
     const sp = allSlidePaths[i];
@@ -592,7 +615,9 @@ export async function parsePptx(buffer, id, name, category) {
     for (const [key, val] of chartXmlByName) {
       if (key.startsWith(`${slideName}:`)) localCharts.set(key.split(':')[1], val);
     }
-    parsed.push(parseSlide(slideXml, i + 1, size, theme, id, localCharts, phMap));
+    const slide = parseSlide(slideXml, i + 1, size, theme, id, localCharts, phMap);
+    if (!slide.background && inheritedBg) slide.background = inheritedBg;
+    parsed.push(slide);
   }
 
   // Keep every slide: main() decides how to chunk or trim them.
@@ -602,9 +627,6 @@ export async function parsePptx(buffer, id, name, category) {
     // Fallback minimal slide so template is still valid
     slides.push({ id: 1, title: name, bullets: [], notes: '', layout: 'title', elements: [], });
   }
-
-  // master layout decorative shapes
-  const masterShapes = await parseSlideLayouts(zip, size, theme, phMap);
 
   return {
     id,
@@ -708,6 +730,32 @@ export function contentSignature(tpl) {
     .slice(0, 400);
 }
 
+/**
+ * Geometry-only signature: catches templates that are the same design in a
+ * different palette (shape types and positions match, colours do not).
+ */
+export function geometrySignature(tpl) {
+  return tpl.slides
+    .map((s) =>
+      s.elements
+        .map((e) => `${e.type}:${e.shape || ''}:${Math.round(e.x / 40)},${Math.round(e.y / 40)},${Math.round(e.w / 60)},${Math.round(e.h / 60)}`)
+        .sort()
+        .join('~'),
+    )
+    .join('|');
+}
+
+/**
+ * A chunk counts as visually decorated when it carries a real background,
+ * several shapes, or layout master shapes — i.e. it looks designed rather
+ * than like a bare white page of text.
+ */
+export function isDecorated(tpl) {
+  const bgSlides = tpl.slides.filter((s) => s.background).length;
+  const shapes = tpl.slides.reduce((s, sl) => s + sl.elements.filter((e) => e.type === 'shape').length, 0);
+  return bgSlides >= 1 || shapes >= 4 || tpl.masterShapes.length >= 2;
+}
+
 /** Ranking: more shapes and more real text = a template worth showing. */
 export function score(tpl) {
   const els = tpl.slides.reduce((s, sl) => s + sl.elements.length, 0);
@@ -719,7 +767,8 @@ export function score(tpl) {
     (s, sl) => s + sl.elements.filter((e) => e.type === 'shape' && !e.text).length,
     0,
   );
-  return els * 10 + decorated * 5 + txt + (tpl.masterShapes.length ? 20 : 0);
+  const bgSlides = tpl.slides.filter((s) => s.background).length;
+  return els * 10 + decorated * 5 + txt + (tpl.masterShapes.length ? 20 : 0) + bgSlides * 30;
 }
 
 /** Splits a dense deck into consecutive 4-slide template chunks. */
@@ -793,44 +842,103 @@ async function main() {
   // Keep only chunks where every slide has real, renderable content.
   const substantial = candidates.filter(isSubstantial);
 
-  // Never bundle two templates whose slide content is identical.
+  // Never bundle two templates whose slide content is identical, nor the
+  // same design recoloured (geometry signature).
   const seenContent = new Set();
+  const seenGeometry = new Set();
   const unique = [];
   for (const tpl of substantial) {
     const sig = contentSignature(tpl);
-    if (seenContent.has(sig)) continue;
+    const geo = geometrySignature(tpl);
+    if (seenContent.has(sig) || seenGeometry.has(geo)) continue;
     seenContent.add(sig);
+    seenGeometry.add(geo);
     unique.push(tpl);
   }
 
-  // Round-robin across source decks so one 48-slide deck cannot flood the
-  // gallery: take each deck's best chunk first, then its second, and so on.
-  const byDeck = new Map();
-  for (const tpl of unique) {
-    const deck = tpl.id.replace(/-\d+$/, '');
-    if (!byDeck.has(deck)) byDeck.set(deck, []);
-    byDeck.get(deck).push(tpl);
-  }
-  for (const list of byDeck.values()) {
-    list.sort((a, b) => score(b) - score(a));
-  }
-  const decks = [...byDeck.keys()].sort((a, b) => score(byDeck.get(b)[0]) - score(byDeck.get(a)[0]));
+  // Decorated templates first: the gallery must lead with designs that look
+  // designed (backgrounds, shapes, master framing), not bare text pages.
+  const ordered = [...unique].sort((a, b) => {
+    const da = isDecorated(a) ? 1 : 0;
+    const db = isDecorated(b) ? 1 : 0;
+    if (da !== db) return db - da;
+    return score(b) - score(a);
+  });
 
+  const decoratedCount = ordered.filter(isDecorated).length;
+  console.log(`Decorated candidates: ${decoratedCount}/${ordered.length}`);
+
+  // Category-balanced fill: round-robin across the six categories (each
+  // queue already sorted decorated-first) so the gallery never loses a
+  // filter chip. Decorated templates are taken before bare ones; the second
+  // pass tops up with whatever substantial candidates remain.
   const bundled = [];
   const usedNames = new Set();
   const usedIds = new Set();
+  const tryAdd = (cand) => {
+    if (!cand || bundled.length >= BUNDLE_COUNT) return false;
+    // Gallery entries must be distinguishable: unique id and unique name.
+    if (usedIds.has(cand.id) || usedNames.has(cand.name)) return false;
+    usedIds.add(cand.id);
+    usedNames.add(cand.name);
+    bundled.push(cand);
+    return true;
+  };
+  const categoryQueues = new Map();
+  for (const tpl of ordered) {
+    const cat = tpl.category;
+    if (!categoryQueues.has(cat)) categoryQueues.set(cat, new Map());
+    const byDeckCat = categoryQueues.get(cat);
+    const deck = tpl.id.replace(/-\d+$/, '');
+    if (!byDeckCat.has(deck)) byDeckCat.set(deck, []);
+    byDeckCat.get(deck).push(tpl);
+  }
+  // Interleave decks inside each category so one 48-slide deck cannot own a
+  // whole filter chip (queues are already decorated-first per deck).
+  const queues = new Map();
+  for (const [cat, byDeckCat] of categoryQueues) {
+    const deckKeys = [...byDeckCat.keys()];
+    const list = [];
+    for (let round = 0; ; round++) {
+      let added = false;
+      for (const deck of deckKeys) {
+        const cand = byDeckCat.get(deck)[round];
+        if (cand) {
+          list.push(cand);
+          added = true;
+        }
+      }
+      if (!added) break;
+    }
+    // Decorated chunks first (stable: deck interleaving survives within
+    // each band), so the 50 slots fill with designed-looking templates.
+    queues.set(cat, [...list].sort((a, b) => Number(isDecorated(b)) - Number(isDecorated(a))));
+  }
+  const categoryOrder = [...queues.keys()].sort((a, b) => queues.get(b).length - queues.get(a).length);
+  console.log(
+    'candidates per category:',
+    JSON.stringify(Object.fromEntries(categoryOrder.map((c) => [c, queues.get(c).length]))),
+  );
+  // Seed one template per category first so every filter chip keeps at
+  // least one entry, then fill decorated-first, then top up. Each category
+  // walks its own cursor so a used/seeded entry is skipped, not retried.
+  for (const cat of categoryOrder) tryAdd(queues.get(cat)[0]);
+  const cursors = new Map(categoryOrder.map((cat) => [cat, 1]));
+  const takeNext = (cat) => {
+    const list = queues.get(cat);
+    while (cursors.get(cat) < list.length) {
+      const at = cursors.get(cat);
+      cursors.set(cat, at + 1);
+      if (tryAdd(list[at])) return true;
+    }
+    return false;
+  };
+  // Round-robin until the gallery is full; queues already lead with each
+  // deck's best (decorated) chunk, so decoration priority is preserved.
   for (let round = 0; bundled.length < BUNDLE_COUNT; round++) {
     let added = false;
-    for (const deck of decks) {
-      const list = byDeck.get(deck);
-      const cand = list[round];
-      if (!cand || bundled.length >= BUNDLE_COUNT) continue;
-      // Gallery entries must be distinguishable: unique id and unique name.
-      if (usedIds.has(cand.id) || usedNames.has(cand.name)) continue;
-      usedIds.add(cand.id);
-      usedNames.add(cand.name);
-      bundled.push(cand);
-      added = true;
+    for (const cat of categoryOrder) {
+      if (takeNext(cat)) added = true;
     }
     if (!added) break;
   }
@@ -854,7 +962,32 @@ async function main() {
   };
 
   writeFileSync(resolve(outDir, 'real-templates.json'), JSON.stringify(output, null, 2));
-  console.log(`Wrote ${bundled.length} bundled templates (${unique.length} unique candidates, ${thin} empty slides)`);
+  console.log(`Wrote ${bundled.length} bundled templates (${unique.length} unique candidates, ${thin} empty slides}`);
+
+  // Remote pack: the next best real templates beyond the bundled 50, served
+  // from templates/packs/extra-templates.json so the in-app sync adds real
+  // designs instead of the old palette-only presets.
+  const bundledIds = new Set(bundled.map((t) => t.id));
+  const pack = [];
+  const packNames = new Set(bundled.map((t) => t.name));
+  for (const cand of ordered) {
+    if (pack.length >= PACK_COUNT) break;
+    if (bundledIds.has(cand.id) || packNames.has(cand.name)) continue;
+    if (!isDecorated(cand)) continue;
+    packNames.add(cand.name);
+    pack.push(cand);
+  }
+  const packOut = {
+    version: 2,
+    name: 'JH SlideCraft Real Templates',
+    description: 'Real .pptx-parsed presentation templates (GitHub commons).',
+    generatedAt: new Date().toISOString(),
+    templates: pack,
+  };
+  const packPath = resolve(process.cwd(), 'templates/packs/extra-templates.json');
+  mkdirSync(dirname(packPath), { recursive: true });
+  writeFileSync(packPath, JSON.stringify(packOut, null, 2));
+  console.log(`Wrote remote pack (${pack.length} real templates)`);
 
   // On-demand catalog: the youclaw index (metadata only — those decks are
   // rasterized, so we keep them for listing/cover art, not for editing).

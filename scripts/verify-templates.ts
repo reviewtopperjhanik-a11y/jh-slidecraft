@@ -113,14 +113,74 @@ for (const t of withDecor.slice(0, 6)) {
   }
 }
 
-// Real parsed templates keep their own extracted shapes (no decor injected).
-const real = templates.find((t) => t.id.startsWith('clean-layouts'));
+// Real parsed templates now carry their masterShapes too — assert the decor
+// sits behind their own content and nothing is double-drawn.
+const real = templates.find((t) => t.id.startsWith('clean-layouts') && t.masterShapes?.length);
 if (real) {
   const deck = createTemplateDeck(real, 'en');
-  const ids = deck.slides.flatMap((s) => s.elements.map((e) => e.id));
-  if (ids.some((id) => id.startsWith('m1-'))) {
-    console.log('BAD: decor leaked into a real parsed template');
+  for (const s of deck.slides) {
+    const decor = s.elements.filter((e) => e.id.startsWith(`m${s.id}-`));
+    const content = s.elements.filter((e) => !e.id.startsWith(`m${s.id}-`));
+    if (decor.length && content.length) {
+      const maxDecorZ = Math.max(...decor.map((d) => d.z));
+      const minContentZ = Math.min(...content.map((c) => c.z));
+      if (maxDecorZ >= minContentZ) {
+        console.log('BAD real-template z-order', real.id, s.id, maxDecorZ, minContentZ);
+        fail++;
+      }
+    }
+    // No duplicate decor at the same position.
+    const seen = new Set<string>();
+    for (const d of s.elements) {
+      if (!d.id.startsWith(`m${s.id}-`)) continue;
+      const key = `${d.type}:${Math.round(d.x)}:${Math.round(d.y)}`;
+      if (seen.has(key)) {
+        console.log('BAD double-drawn decor', real.id, s.id, key);
+        fail++;
+      }
+      seen.add(key);
+    }
+  }
+}
+
+// --- remote pack: palette-only presets must be gone, real slides must pass ---
+import packJson from '../templates/packs/extra-templates.json';
+import { sanitizePack } from '@/lib/template-sync';
+
+const rawPack = packJson as { templates?: unknown[] };
+const packDefs = sanitizePack(rawPack);
+if (packDefs.length !== (rawPack.templates?.length ?? -1)) {
+  console.log('BAD pack: dropped entries', packDefs.length, 'of', rawPack.templates?.length);
+  fail++;
+}
+if (packDefs.length < 12) {
+  console.log('BAD pack size', packDefs.length);
+  fail++;
+}
+for (const def of packDefs) {
+  if (!def.slides?.length) {
+    console.log('BAD pack entry (palette-only)', def.id);
     fail++;
+    continue;
+  }
+  const deck = createTemplateDeck(def, 'en');
+  if (deck.slides.length !== 4) {
+    console.log('BAD pack deck slides', def.id, deck.slides.length);
+    fail++;
+  }
+  for (const s of deck.slides) {
+    if (!s.elements.length) {
+      console.log('BAD pack empty slide', def.id, s.id);
+      fail++;
+      break;
+    }
+    for (const e of s.elements) {
+      if (!(e.w > 0) || !(e.h > 0) || !Number.isFinite(e.x) || !Number.isFinite(e.y)) {
+        console.log('BAD pack geometry', def.id, e.type, e.x, e.y, e.w, e.h);
+        fail++;
+        break;
+      }
+    }
   }
 }
 

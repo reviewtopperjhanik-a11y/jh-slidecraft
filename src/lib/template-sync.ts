@@ -6,7 +6,7 @@ import {
   type TemplateDefinition,
   type ThemeCategory,
 } from '@/config/themes';
-import { LAYOUT_PRESETS, type LayoutPreset } from '@/features/studio/types';
+import { LAYOUT_PRESETS, type GeneratedSlide, type LayoutPreset, type SlideElement } from '@/features/studio/types';
 import { STORAGE_KEYS } from './storageKeys';
 
 /**
@@ -109,10 +109,97 @@ function cleanTemplate(value: unknown): TemplateDefinition | null {
     layoutPreset,
     tone,
     remote: true,
+    slides: cleanSlides(source.slides),
+    masterShapes: cleanMasterShapes(source.masterShapes),
+    source: 'remote-pack',
   };
 }
 
-function sanitizePack(payload: unknown): TemplateDefinition[] {
+const ELEMENT_TYPES = new Set(['text', 'shape', 'image', 'icon', 'table', 'chart']);
+const NUM_LIMIT = 5000;
+
+function cleanNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (Math.abs(value) > NUM_LIMIT) return null;
+  return value;
+}
+
+/**
+ * Defensive pass over a pack's extracted slides: only geometry and type are
+ * validated (every field has a renderer default), so a malformed entry can
+ * never throw inside the editor or the PPTX exporter.
+ */
+function cleanSlides(value: unknown): TemplateDefinition['slides'] {
+  if (!Array.isArray(value) || !value.length) return undefined;
+  const slides: NonNullable<TemplateDefinition['slides']> = [];
+  for (const raw of value.slice(0, 30)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const s = raw as Record<string, unknown>;
+    const elements = cleanElements(s.elements);
+    if (!elements.length) continue;
+    const id = typeof s.id === 'number' && Number.isFinite(s.id) ? s.id : slides.length + 1;
+    const title = typeof s.title === 'string' ? s.title.slice(0, 300) : '';
+    const bullets = Array.isArray(s.bullets)
+      ? s.bullets.filter((b): b is string => typeof b === 'string').slice(0, 40)
+      : [];
+    const layout = LAYOUTS.has(s.layout as string) ? (s.layout as NonNullable<GeneratedSlide['layout']>) : 'content';
+    const background = cleanBackground(s.background);
+    slides.push({
+      id,
+      title,
+      bullets,
+      notes: typeof s.notes === 'string' ? s.notes.slice(0, 2000) : '',
+      layout,
+      ...(background ? { background } : {}),
+      elements,
+    });
+  }
+  return slides.length ? slides : undefined;
+}
+
+const LAYOUTS = new Set([
+  'title', 'section', 'content', 'arrow_flow', 'pyramid', 'table', 'chart', 'code', 'conclusion',
+]);
+
+function cleanBackground(value: unknown): GeneratedSlide['background'] | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const b = value as Record<string, unknown>;
+  const color = cleanHex(b.color);
+  if (!color) return undefined;
+  if (b.kind === 'gradient') {
+    const color2 = cleanHex(b.color2);
+    if (!color2) return { kind: 'solid', color };
+    return { kind: 'gradient', color, color2, vertical: Boolean(b.vertical) };
+  }
+  return { kind: 'solid', color };
+}
+
+function cleanElements(value: unknown): SlideElement[] {
+  if (!Array.isArray(value)) return [];
+  const out: SlideElement[] = [];
+  let z = 0;
+  for (const raw of value.slice(0, 200)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const e = raw as Record<string, unknown>;
+    if (!ELEMENT_TYPES.has(e.type as string)) continue;
+    const x = cleanNumber(e.x);
+    const y = cleanNumber(e.y);
+    const w = cleanNumber(e.w);
+    const h = cleanNumber(e.h);
+    if (x === null || y === null || w === null || h === null || w <= 0 || h <= 0) continue;
+    // Strip the id: packs are a copy, ids must not collide with bundled decks.
+    out.push({ ...(e as unknown as SlideElement), id: `p${z}-${Math.random().toString(36).slice(2, 9)}`, x, y, w, h, z } as SlideElement);
+    z++;
+  }
+  return out;
+}
+
+function cleanMasterShapes(value: unknown): TemplateDefinition['masterShapes'] {
+  const cleaned = cleanElements(value);
+  return cleaned.length ? cleaned : undefined;
+}
+
+export function sanitizePack(payload: unknown): TemplateDefinition[] {
   if (!payload || typeof payload !== 'object') {
     throw new TemplateSyncError('invalid', 'Template pack is not a JSON object.');
   }

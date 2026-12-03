@@ -475,6 +475,10 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
       return true;
     }
     if (page === 'preview') {
+      if (studioMode === 'manual') {
+        onBackToHub?.();
+        return true;
+      }
       returnToInput();
       return true;
     }

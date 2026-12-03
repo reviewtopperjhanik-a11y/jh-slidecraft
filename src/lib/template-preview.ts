@@ -1,5 +1,5 @@
 import { buildElementsForSlide } from '@/features/studio/slide-elements';
-import type { GeneratedDeck, GeneratedSlide } from '@/features/studio/types';
+import type { GeneratedDeck, GeneratedSlide, SlideElement } from '@/features/studio/types';
 import type { TemplateDefinition, ThemeCategory } from '@/config/themes';
 
 export type SampleLanguage = 'en' | 'bn';
@@ -10,6 +10,39 @@ function cloneSlides(slides: GeneratedSlide[]): GeneratedSlide[] {
     bullets: [...(slide.bullets ?? [])],
     elements: (slide.elements ?? []).map((el) => ({ ...el })),
   }));
+}
+
+/**
+ * Layers the template's decorative master shapes behind a slide's own
+ * elements, so previews, manual editing and the exported PPTX all show the
+ * same framed design the original .pptx had. Shapes already present on the
+ * slide (same geometry) are skipped to avoid double-drawing.
+ */
+function withMasterShapes(slide: GeneratedSlide, master?: SlideElement[]): GeneratedSlide[] | null {
+  if (!master?.length) return null;
+  const decor = master
+    .filter((el) => el.w > 0 && el.h > 0 && el.x < 1280 && el.y < 720 && el.x + el.w > 0 && el.y + el.h > 0)
+    .filter(
+      (el) =>
+        !(slide.elements ?? []).some(
+          (s) =>
+            s.type === 'shape' &&
+            el.type === 'shape' &&
+            s.shape === el.shape &&
+            Math.abs(s.x - el.x) < 4 &&
+            Math.abs(s.y - el.y) < 4 &&
+            Math.abs(s.w - el.w) < 4,
+        ),
+    )
+    .map((el, index) => ({ ...el, id: `m${slide.id}-${index}-${el.id}`, z: index, locked: true }));
+  if (!decor.length) return null;
+  const shift = decor.length;
+  return [
+    {
+      ...slide,
+      elements: [...decor, ...(slide.elements ?? []).map((el) => ({ ...el, z: el.z + shift }))],
+    },
+  ];
 }
 
 interface SampleCopy {
@@ -391,7 +424,8 @@ export function createTemplateCoverDeck(
 ): GeneratedDeck {
   if (template.slides && template.slides.length) {
     const first = cloneSlides([template.slides[0]!])[0]!;
-    return { title: template.name, language, theme: template.id, slides: [first] };
+    const framed = withMasterShapes(first, template.masterShapes)?.[0] ?? first;
+    return { title: template.name, language, theme: template.id, slides: [framed] };
   }
   const copy = copyFor(template, language);
   return buildDeck(
@@ -420,7 +454,9 @@ export function createTemplateDeck(
       title: template.name,
       language,
       theme: template.id,
-      slides: cloneSlides(template.slides),
+      slides: cloneSlides(template.slides).map(
+        (slide) => withMasterShapes(slide, template.masterShapes)?.[0] ?? slide,
+      ),
     };
   }
 
