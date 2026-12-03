@@ -9,6 +9,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { copyText } from '@/lib/clipboard';
 import { openExternal } from '@/lib/external';
 import { checkForUpdates } from '@/lib/update-checker';
+import { ApkUpdate, clearUpdate, downloadUpdate, installUpdate, isNativeUpdate } from '@/lib/apk-update';
 import { useDiagnostics } from './useDiagnostics';
 
 function InfoRow({
@@ -46,43 +47,111 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
   const collectDiagnostics = useDiagnostics();
 
   const [updateState, setUpdateState] = useState<{
-    status: 'idle' | 'checking' | 'uptodate' | 'available' | 'error';
+    status: 'idle' | 'checking' | 'uptodate' | 'available' | 'error' | 'downloading' | 'downloaded' | 'installing';
     latestVersion: string | null;
     releaseNotes: string | null;
     apkUrl: string | null;
     error: string | null;
-  }>({ status: 'idle', latestVersion: null, releaseNotes: null, apkUrl: null, error: null });
+    percent: number;
+    apkPath: string | null;
+    needsPermission: boolean;
+  }>({
+    status: 'idle',
+    latestVersion: null,
+    releaseNotes: null,
+    apkUrl: null,
+    error: null,
+    percent: 0,
+    apkPath: null,
+    needsPermission: false,
+  });
 
-  async function handleCheckUpdates() {
-    setUpdateState({ status: 'checking', latestVersion: null, releaseNotes: null, apkUrl: null, error: null });
-    const result = await checkForUpdates();
+  function applyCheck(result: Awaited<ReturnType<typeof checkForUpdates>>) {
     if (result.error) {
-      setUpdateState({ status: 'error', latestVersion: null, releaseNotes: null, apkUrl: null, error: result.error });
+      setUpdateState((s) => ({ ...s, status: 'error', error: result.error }));
       return;
     }
     if (result.hasUpdate && result.latestVersion) {
-      setUpdateState({
+      setUpdateState((s) => ({
+        ...s,
         status: 'available',
         latestVersion: result.latestVersion,
         releaseNotes: result.releaseNotes,
         apkUrl: result.apkUrl,
         error: null,
-      });
+        percent: 0,
+        apkPath: null,
+        needsPermission: false,
+      }));
     } else {
-      setUpdateState({
+      setUpdateState((s) => ({
+        ...s,
         status: 'uptodate',
         latestVersion: null,
         releaseNotes: null,
         apkUrl: null,
         error: null,
-      });
+      }));
     }
   }
 
+  async function handleCheckUpdates() {
+    setUpdateState((s) => ({ ...s, status: 'checking', error: null }));
+    applyCheck(await checkForUpdates());
+  }
+
+  /**
+   * Native path: download into the app cache with a progress bar, then hand
+   * the file to the system installer. Web: fall back to the browser.
+   */
   async function handleDownloadApk() {
-    if (updateState.apkUrl) {
-      await openExternal(updateState.apkUrl);
+    const url = updateState.apkUrl;
+    if (!url) return;
+    if (!isNativeUpdate()) {
+      await openExternal(url);
+      return;
     }
+    setUpdateState((s) => ({ ...s, status: 'downloading', percent: 0, error: null, needsPermission: false }));
+    try {
+      const { path } = await downloadUpdate(url, (percent) => {
+        setUpdateState((s) => (s.status === 'downloading' ? { ...s, percent } : s));
+      });
+      setUpdateState((s) => ({ ...s, status: 'downloaded', apkPath: path, percent: 100 }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === 'cancelled') {
+        setUpdateState((s) => ({ ...s, status: 'available', percent: 0 }));
+        return;
+      }
+      setUpdateState((s) => ({ ...s, status: 'error', error: t.settings.about.updateDownloadFailed }));
+      toast.show(t.settings.about.updateDownloadFailed, 'error');
+    }
+  }
+
+  async function handleInstallApk() {
+    setUpdateState((s) => ({ ...s, status: 'installing', error: null }));
+    try {
+      const result = await installUpdate(updateState.apkPath ?? undefined);
+      if (result.needsPermission) {
+        // Android is showing the "install unknown apps" toggle — the user
+        // enables it and taps Install again.
+        setUpdateState((s) => ({ ...s, status: 'downloaded', needsPermission: true }));
+        toast.show(t.settings.about.updateNeedsPermission, 'info');
+        return;
+      }
+      setUpdateState((s) => ({ ...s, status: 'downloaded', needsPermission: false }));
+    } catch {
+      setUpdateState((s) => ({ ...s, status: 'downloaded' }));
+      toast.show(t.settings.about.updateInstallFailed, 'error');
+    }
+  }
+
+  async function handleCancelDownload() {
+    if (isNativeUpdate()) {
+      await ApkUpdate.cancel().catch(() => undefined);
+      await clearUpdate().catch(() => undefined);
+    }
+    setUpdateState((s) => ({ ...s, status: 'available', percent: 0 }));
   }
 
   async function handleDiagnostics() {
@@ -100,32 +169,13 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
     async function check() {
       const result = await checkForUpdates();
       if (cancelled) return;
-      if (result.error) {
-        setUpdateState({ status: 'error', latestVersion: null, releaseNotes: null, apkUrl: null, error: result.error });
-        return;
-      }
-      if (result.hasUpdate && result.latestVersion) {
-        setUpdateState({
-          status: 'available',
-          latestVersion: result.latestVersion,
-          releaseNotes: result.releaseNotes,
-          apkUrl: result.apkUrl,
-          error: null,
-        });
-      } else {
-        setUpdateState({
-          status: 'uptodate',
-          latestVersion: null,
-          releaseNotes: null,
-          apkUrl: null,
-          error: null,
-        });
-      }
+      applyCheck(result);
     }
     void check();
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
@@ -166,7 +216,7 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
       <div
         className={[
           'rounded-2xl border p-3.5',
-          updateState.status === 'available'
+          updateState.status === 'available' || updateState.status === 'downloaded'
             ? 'border-emerald-900/20 bg-emerald-900/10'
             : updateState.status === 'error'
               ? 'border-rose-900/20 bg-rose-900/10'
@@ -174,9 +224,9 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
         ].join(' ')}
       >
         <div className="flex items-start gap-2.5">
-          {updateState.status === 'checking' ? (
+          {updateState.status === 'checking' || updateState.status === 'downloading' ? (
             <RefreshCw className="mt-0.5 size-4 shrink-0 animate-spin text-iris" aria-hidden="true" />
-          ) : updateState.status === 'available' ? (
+          ) : updateState.status === 'available' || updateState.status === 'downloaded' || updateState.status === 'installing' ? (
             <Download className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden="true" />
           ) : updateState.status === 'error' ? (
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-rose-600" aria-hidden="true" />
@@ -187,24 +237,55 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
             <p className="block text-[12.5px] font-semibold text-ink">
               {updateState.status === 'checking'
                 ? t.settings.about.updateChecking
-                : updateState.status === 'available'
-                  ? t.settings.about.updateAvailable.replace('{version}', updateState.latestVersion ?? '')
-                  : updateState.status === 'error'
-                    ? t.settings.about.updateError
-                    : t.settings.about.updateUpToDate.replace('{version}', APP_VERSION)}
+                : updateState.status === 'downloading'
+                  ? t.settings.about.updateDownloading.replace('{percent}', String(updateState.percent))
+                  : updateState.status === 'downloaded'
+                    ? t.settings.about.updateDownloaded
+                    : updateState.status === 'installing'
+                      ? t.settings.about.updateInstalling
+                      : updateState.status === 'available'
+                        ? t.settings.about.updateAvailable.replace('{version}', updateState.latestVersion ?? '')
+                        : updateState.status === 'error'
+                          ? t.settings.about.updateError
+                          : t.settings.about.updateUpToDate.replace('{version}', APP_VERSION)}
             </p>
             {updateState.status === 'available' && updateState.releaseNotes ? (
               <p className="mt-1 text-[11px] leading-relaxed text-muted max-w-[40ch]">
                 {updateState.releaseNotes.length > 120 ? `${updateState.releaseNotes.slice(0, 120)}…` : updateState.releaseNotes}
               </p>
             ) : null}
+            {updateState.status === 'downloaded' && updateState.needsPermission ? (
+              <p className="mt-1 text-[11px] leading-relaxed text-amber-700 max-w-[40ch]">
+                {t.settings.about.updateNeedsPermission}
+              </p>
+            ) : null}
+            {updateState.status === 'downloading' ? (
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200/80">
+                <div
+                  className="h-full rounded-full bg-iris transition-[width] duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, updateState.percent))}%` }}
+                />
+              </div>
+            ) : null}
           </div>
-          {updateState.status === 'available' && updateState.apkUrl ? (
+          {updateState.status === 'downloading' ? (
+            <Button variant="ghost" size="sm" onClick={() => void handleCancelDownload()}>
+              {t.common.cancel}
+            </Button>
+          ) : updateState.status === 'downloaded' ? (
+            <Button
+              size="sm"
+              leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+              onClick={() => void handleInstallApk()}
+            >
+              {t.settings.about.updateInstall}
+            </Button>
+          ) : updateState.status === 'available' && updateState.apkUrl ? (
             <Button
               variant="secondary"
               size="sm"
               leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
-              onClick={handleDownloadApk}
+              onClick={() => void handleDownloadApk()}
             >
               {t.settings.about.updateDownload}
             </Button>
@@ -213,7 +294,7 @@ export function AboutPanel({ onOpenDeveloper }: { onOpenDeveloper: () => void })
               variant="ghost"
               size="sm"
               leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
-              onClick={handleCheckUpdates}
+              onClick={() => void handleCheckUpdates()}
             >
               {t.settings.about.update}
             </Button>
