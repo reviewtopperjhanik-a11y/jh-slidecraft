@@ -41,3 +41,7 @@ android/app/release
 
 # Capacitor assets cache
 assets/.cache
+
+# Downloaded .pptx sources used to regenerate src/config/templates
+.template-cache
+.probe-extras.jsonl

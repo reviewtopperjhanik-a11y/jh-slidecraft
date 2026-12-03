@@ -1,4 +1,4 @@
-import { DECK_THEMES } from '@/config/themes';
+import { DECK_THEMES, getTemplate } from '@/config/themes';
 import { SLIDE_HEIGHT, SLIDE_WIDTH, clamp } from '@/lib/slide-geometry';
 import {
   newSlideElementId,
@@ -714,6 +714,40 @@ export function buildLayoutPresetElements(
   }
 }
 
+/**
+ * Decorative shapes lifted from the template's slide layouts (header bars,
+ * side rails, accent blocks). They sit *behind whatever the slide already
+ * has*, so AI-generated and blank slides pick up the template's framing
+ * while the presenter's content stays on top.
+ */
+function masterDecorFor(slide: GeneratedSlide, deck: GeneratedDeck): SlideElement[] {
+  const master = getTemplate(deck.theme)?.masterShapes;
+  if (!master?.length) return [];
+  return master
+    .filter((el) => {
+      // Drop shapes that sit entirely outside the 1280×720 canvas.
+      if (el.x >= SLIDE_WIDTH || el.y >= SLIDE_HEIGHT) return false;
+      if (el.x + el.w <= 0 || el.y + el.h <= 0) return false;
+      return el.w > 0 && el.h > 0;
+    })
+    .map((el, index) => ({
+      ...el,
+      // Unique per slide so selection/copy never collides across slides.
+      id: `m${slide.id}-${index}-${el.id}`,
+      z: index,
+      locked: true,
+    }));
+}
+
+/** Elements for a slide with the template's decorative frame underneath. */
+function withMasterDecor(slide: GeneratedSlide, deck: GeneratedDeck): SlideElement[] {
+  const decor = masterDecorFor(slide, deck);
+  if (!decor.length) return buildElementsForSlide(slide, deck);
+  const built = buildElementsForSlide(slide, deck);
+  const shift = decor.length;
+  return [...decor, ...built.map((el) => ({ ...el, z: el.z + shift }))];
+}
+
 export function materializeDeck(deck: GeneratedDeck): GeneratedDeck {
   const theme = DECK_THEMES[deck.theme] ?? DECK_THEMES.editorial;
   return {
@@ -724,7 +758,7 @@ export function materializeDeck(deck: GeneratedDeck): GeneratedDeck {
         kind: 'solid',
         color: theme.background.startsWith('#') ? theme.background : `#${theme.background}`,
       },
-      elements: slide.elements?.length ? slide.elements : buildElementsForSlide(slide, deck),
+      elements: slide.elements?.length ? slide.elements : withMasterDecor(slide, deck),
     })),
   };
 }

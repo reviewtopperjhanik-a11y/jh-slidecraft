@@ -4,6 +4,14 @@ import type { TemplateDefinition, ThemeCategory } from '@/config/themes';
 
 export type SampleLanguage = 'en' | 'bn';
 
+function cloneSlides(slides: GeneratedSlide[]): GeneratedSlide[] {
+  return slides.map((slide) => ({
+    ...slide,
+    bullets: [...(slide.bullets ?? [])],
+    elements: (slide.elements ?? []).map((el) => ({ ...el })),
+  }));
+}
+
 interface SampleCopy {
   title: string;
   subtitle: string;
@@ -381,6 +389,10 @@ export function createTemplateCoverDeck(
   template: TemplateDefinition,
   language: SampleLanguage = 'en',
 ): GeneratedDeck {
+  if (template.slides && template.slides.length) {
+    const first = cloneSlides([template.slides[0]!])[0]!;
+    return { title: template.name, language, theme: template.id, slides: [first] };
+  }
   const copy = copyFor(template, language);
   return buildDeck(
     template,
@@ -402,6 +414,16 @@ export function createTemplateDeck(
   template: TemplateDefinition,
   language: SampleLanguage = 'en',
 ): GeneratedDeck {
+  // Real .pptx-parsed templates carry their own extracted slides + shapes.
+  if (template.slides && template.slides.length) {
+    return {
+      title: template.name,
+      language,
+      theme: template.id,
+      slides: cloneSlides(template.slides),
+    };
+  }
+
   const copy = copyFor(template, language);
   const useTable = template.layoutPreset === 'table';
   const values = CHART_VALUES[template.category] ?? CHART_VALUES.minimal;

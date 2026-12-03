@@ -308,7 +308,12 @@ function themeInstruction(theme: ThemeId): string {
   if (!template) return 'Balanced, clear and professional.';
   const tone = template.tone ?? CATEGORY_TONE[template.category];
   const intent = LAYOUT_INTENT[template.layoutPreset] ?? 'clear, well-spaced content slides';
-  return `Visual template "${template.name}" (${template.category}). ${tone} Composition preference: ${intent}. The Design Skill always wins when the slide's real content calls for a different layout.`;
+  const p = template.palette;
+  const paletteLine = `Colour system — background ${p.background}, surface ${p.surface}, primary text ${p.text}, muted text ${p.muted}, accent ${p.accent}, accent tint ${p.accentSoft}. Body/headline typeface: ${p.font}.`;
+  const decor = template.masterShapes?.length
+    ? ` Every slide of this template already carries ${template.masterShapes.length} decorative frame shape(s) from its original design (bars, rails or accent blocks) placed behind the content — compose titles and body copy inside the space they leave open, and never cover them with full-bleed blocks.`
+    : '';
+  return `Visual template "${template.name}" (${template.category}). ${tone} Composition preference: ${intent}. ${paletteLine}${decor} The Design Skill always wins when the slide's real content calls for a different layout.`;
 }
 
 function errorFromStatus(status: number, detail: string): AiGenerationError {
