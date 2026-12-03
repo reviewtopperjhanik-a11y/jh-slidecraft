@@ -20,12 +20,8 @@ import JSZip from 'jszip';
  */
 
 const YOUCLAW_INDEX = 'https://raw.githubusercontent.com/OtterMind/youclaw/main/index.json';
-const YOUCLAW_RAW = 'https://raw.githubusercontent.com/OtterMind/youclaw/main';
-const CLEAN_PPTX = 'https://raw.githubusercontent.com/MaximeRumpler/Make_Clean_PPTX/main';
 
-const TARGET_COUNT = 60; // download 60+ diverse decks
 const BUNDLE_COUNT = 50; // bundle top 50+ locally
-const MAX_SLIDES = 4; // keep first 4 slides per template
 
 const SLIDE_W = 1280;
 const SLIDE_H = 720;
@@ -405,25 +401,6 @@ function parseShapes(slideXml, size, theme, idPrefix, phMap) {
 
 /* ------------------------- slide ------------------------- */
 
-/**
- * Chooses the four slides that show the template off best: the opening
- * slide, then the most substantial remaining ones (element count, then how
- * much real text they carry). Order is restored to deck order so the
- * preview reads like the original presentation.
- */
-function pickBestSlides(slides, count = MAX_SLIDES) {
-  if (slides.length <= count) return slides;
-  const weight = (s) =>
-    s.elements.length * 10 +
-    s.elements.reduce((sum, e) => sum + (e.text ? e.text.length : 0), 0) / 10 +
-    (s.background ? 5 : 0);
-  const scored = slides.map((s, i) => ({ s, i, w: weight(s) }));
-  const opening = scored[0];
-  const rest = scored.slice(1).sort((a, b) => b.w - a.w);
-  const chosen = [opening, ...rest.slice(0, count - 1)];
-  return chosen.sort((a, b) => a.i - b.i).map((c) => c.s);
-}
-
 function parseSlide(slideXml, slideNum, size, theme, idPrefix, chartXmlByName, phMap) {
   const { elements, background } = parseShapes(slideXml, size, theme, `${idPrefix}-s${slideNum}`, phMap);
 
@@ -643,12 +620,6 @@ export async function parsePptx(buffer, id, name, category) {
 
 /* ------------------------- fetch ------------------------- */
 
-async function fetchBuffer(url) {
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return Buffer.from(await res.arrayBuffer());
-}
-
 async function fetchJson(url) {
   const res = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
@@ -661,46 +632,6 @@ function slugify(s) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'template';
-}
-
-/* ------------------------- sources ------------------------- */
-
-const PREFERRED_CATEGORIES = [
-  'Thesis & Academic', 'Education & Classroom', 'Pitch Deck', 'Medical & Health',
-  'Business & Corporate', 'Data, Charts & Infographics', 'Aesthetic & Minimal',
-  'Technology & Product', 'Finance & Accounting', 'Creative & Portfolio', 'General Purpose',
-];
-
-function pickDiverse(index, target) {
-  // round-robin across categories, prefer `presentation` template_type
-  const byCat = new Map();
-  for (const item of index) {
-    if (!item.pptx_url) continue;
-    if (item.template_type && item.template_type !== 'presentation') continue;
-    const cat = item.category_name || 'General Purpose';
-    if (!byCat.has(cat)) byCat.set(cat, []);
-    byCat.get(cat).push(item);
-  }
-  // prioritize preferred categories
-  const cats = [...byCat.keys()].sort((a, b) => {
-    const ia = PREFERRED_CATEGORIES.indexOf(a); const ib = PREFERRED_CATEGORIES.indexOf(b);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-  });
-  const picked = [];
-  const pools = new Map(cats.map((c) => [c, [...byCat.get(c)]]));
-  let progress = true;
-  while (picked.length < target && progress) {
-    progress = false;
-    for (const c of cats) {
-      const pool = pools.get(c);
-      if (pool && pool.length) {
-        picked.push(pool.shift());
-        progress = true;
-        if (picked.length >= target) break;
-      }
-    }
-  }
-  return picked;
 }
 
 /* ------------------------- local-cache build ------------------------- */
