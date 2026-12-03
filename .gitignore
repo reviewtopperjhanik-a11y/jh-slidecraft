@@ -45,3 +45,6 @@ assets/.cache
 # Downloaded .pptx sources used to regenerate src/config/templates
 .template-cache
 .probe-extras.jsonl
+
+# Output of `npm run verify:templates`
+.verify-out

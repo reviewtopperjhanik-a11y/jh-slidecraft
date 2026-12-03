@@ -10,6 +10,7 @@
     "build": "node ./scripts/build.mjs",
     "preview": "node ./scripts/vite-run.mjs preview",
     "typecheck": "node ./node_modules/typescript/bin/tsc -b",
+    "verify:templates": "node ./scripts/verify-templates.mjs",
     "cap:add": "node ./node_modules/@capacitor/cli/bin/capacitor add android",
     "cap:sync": "node ./node_modules/@capacitor/cli/bin/capacitor sync android",
     "android": "node ./node_modules/@capacitor/cli/bin/capacitor open android",
