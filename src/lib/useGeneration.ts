@@ -10,10 +10,13 @@ import type { GeneratedDeck, GeneratedSlide, GenerationInput } from '@/features/
 import { useI18n } from '@/i18n/useI18n';
 import {
   AiGenerationError,
-  generateDeck,
+  finishDeck,
+  generateOutline,
   regenerateSlide,
   type AiCredentials,
   type GenerationStep,
+  type OutlineDraft,
+  type OutlineSlide,
   type ProgressUpdate,
 } from './ai-generation';
 import { AUTO_THEME } from './auto-template';
@@ -63,9 +66,11 @@ export function useGeneration() {
   const [progress, setProgress] = useState<ProgressUpdate>(INITIAL_PROGRESS);
   const [result, setResult] = useState<GenerationResult>({ success: false });
   const [deck, setDeckState] = useState<GeneratedDeck | null>(null);
+  const [outline, setOutline] = useState<OutlineDraft | null>(null);
   const [pptx, setPptx] = useState<PptxResult | null>(null);
   const [slideBusy, setSlideBusy] = useState<number | null>(null);
   const deckRef = useRef<GeneratedDeck | null>(null);
+  const outlineRef = useRef<OutlineDraft | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const credentials = useCallback(async (): Promise<AiCredentials> => {
@@ -92,7 +97,8 @@ export function useGeneration() {
     [commitDeck],
   );
 
-  const generate = useCallback(
+  /** Phase 1: analyse + outline, then pause for the review page. */
+  const buildOutline = useCallback(
     async (input: GenerationInput): Promise<boolean> => {
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -102,11 +108,55 @@ export function useGeneration() {
       setDeckState(null);
       deckRef.current = null;
       setPptx(null);
-      setProgress({ step: 'outline', percent: 4, currentText: t.studio.progress.preparing });
+      setOutline(null);
+      outlineRef.current = null;
+      setProgress({ step: 'analyze', percent: 4, currentText: t.studio.progress.preparing });
 
       try {
         const auth = await credentials();
-        const generated = await generateDeck(input, auth, setProgress, controller.signal);
+        const draft = await generateOutline(input, auth, setProgress, controller.signal);
+        if (controller.signal.aborted) return false;
+        outlineRef.current = draft;
+        setOutline(draft);
+        setProgress({ step: 'outline', percent: 30, currentText: 'Outline ready — review it' });
+        setStatus('idle');
+        return true;
+      } catch (error) {
+        if (controller.signal.aborted) return false;
+        const failure = messageOf(error);
+        setStatus('error');
+        setResult({ success: false, error: failure });
+        toast.show(failure.message, 'error');
+        return false;
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+      }
+    },
+    [credentials, t, toast],
+  );
+
+  /** Phase 2: write content for the (possibly edited) outline and polish. */
+  const finishOutline = useCallback(
+    async (edited?: { title: string; slides: OutlineSlide[] }): Promise<boolean> => {
+      const base = outlineRef.current;
+      if (!base) return false;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setStatus('generating');
+      setResult({ success: false });
+      setDeckState(null);
+      deckRef.current = null;
+      setPptx(null);
+      setProgress({ step: 'content', percent: 36, currentText: t.studio.progress.preparing });
+
+      const draft: OutlineDraft = edited
+        ? { ...base, title: edited.title, slides: edited.slides }
+        : base;
+
+      try {
+        const auth = await credentials();
+        const generated = await finishDeck(draft, auth, setProgress, controller.signal);
         if (controller.signal.aborted) return false;
         setProgress({ step: 'export', percent: 96, currentText: t.studio.progress.exporting });
         const exported = await commitDeck(generated);
@@ -115,7 +165,7 @@ export function useGeneration() {
         setProgress({ step: 'export', percent: 100, currentText: t.studio.progress.complete });
         setResult({ success: true, fileName: exported.fileName });
         toast.show(
-          input.theme === AUTO_THEME
+          draft.input.theme === AUTO_THEME
             ? t.studio.toast.generatedAuto.replace('{name}', themeLabel(generated.theme))
             : t.studio.toast.generated,
           'success',
@@ -134,6 +184,11 @@ export function useGeneration() {
     },
     [commitDeck, credentials, t, toast],
   );
+
+  const clearOutline = useCallback(() => {
+    outlineRef.current = null;
+    setOutline(null);
+  }, []);
 
   const cancelGeneration = useCallback(() => {
     abortRef.current?.abort();
@@ -296,9 +351,12 @@ export function useGeneration() {
     progress,
     result,
     deck,
+    outline,
     pptx,
     slideBusy,
-    generate,
+    buildOutline,
+    finishOutline,
+    clearOutline,
     cancelGeneration,
     createBlankDeck,
     applyDeck,

@@ -10,7 +10,7 @@ import { getTemplate, isThemeId, listTemplates, type TemplateDefinition, type Th
 import { useByok } from '@/features/byok/useByok';
 import { useSettings } from '@/features/settings/useSettings';
 import { useI18n } from '@/i18n/useI18n';
-import { extractPhotoNote } from '@/lib/ai-generation';
+import { extractPhotoNote, type OutlineSlide } from '@/lib/ai-generation';
 import { useBackHandler } from '@/lib/back-navigation';
 import { exportHandout } from '@/lib/handout';
 import { blobToBase64, compressImage } from '@/lib/image-compression';
@@ -31,6 +31,7 @@ import { DeckPreview } from './DeckPreview';
 import { EditorPage } from './EditorPage';
 import { LoadingPage } from './pages/LoadingPage';
 import { InputPage } from './pages/InputPage';
+import { OutlineReviewPage } from './pages/OutlineReviewPage';
 import { Slideshow } from './Slideshow';
 import type {
   GeneratedDeck,
@@ -42,7 +43,7 @@ import type {
   StudioInputMode,
 } from './types';
 
-type StudioPage = 'input' | 'loading' | 'preview' | 'editor';
+type StudioPage = 'input' | 'loading' | 'outline' | 'preview' | 'editor';
 
 const LAYOUTS: SlideLayout[] = ['title', 'section', 'content', 'arrow_flow', 'pyramid', 'table', 'chart', 'code', 'conclusion'];
 const MAX_ATTACHMENTS = 3;
@@ -417,7 +418,18 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
     if (!hasSource) return toast.show(t.studio.errors.noSource, 'error');
     if (!outputLanguage) return toast.show(t.studio.errors.missingLanguage, 'error');
     setPage('loading');
-    await generation.generate(inputForGeneration());
+    const ready = await generation.buildOutline(inputForGeneration());
+    if (ready) setPage('outline');
+  }
+
+  function handleOutlineConfirm(edited: { title: string; slides: OutlineSlide[] }) {
+    setPage('loading');
+    void generation.finishOutline(edited);
+  }
+
+  function handleOutlineBack() {
+    generation.clearOutline();
+    setPage('input');
   }
 
   function handleCancel() {
@@ -481,6 +493,7 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
 
   function returnToInput() {
     generation.clearDeck();
+    generation.clearOutline();
     setHistory([]);
     setHistoryIndex(-1);
     setActiveIndex(0);
@@ -500,6 +513,10 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
     }
     if (page === 'editor') {
       setPage('preview');
+      return true;
+    }
+    if (page === 'outline') {
+      handleOutlineBack();
       return true;
     }
     if (page === 'loading') {
@@ -573,7 +590,16 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
           currentText={generation.progress.currentText}
           error={generation.status === 'error' ? generation.result.error?.message : undefined}
           onCancel={handleCancel}
-          onRetry={() => setPage('input')}
+          onRetry={() => setPage(generation.outline ? 'outline' : 'input')}
+        />
+      ) : null}
+
+      {page === 'outline' && generation.outline ? (
+        <OutlineReviewPage
+          t={t}
+          draft={generation.outline}
+          onBack={handleOutlineBack}
+          onConfirm={handleOutlineConfirm}
         />
       ) : null}
 

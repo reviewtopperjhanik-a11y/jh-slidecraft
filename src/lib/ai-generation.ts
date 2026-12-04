@@ -704,12 +704,63 @@ function toDeck(
   };
 }
 
-export async function generateDeck(
+const LAYOUT_TYPES = 'title|section|content|arrow_flow|pyramid|table|chart|code|conclusion';
+
+const DIAGRAM_INSTRUCTION = `
+DIAGRAM DIRECTIVES: The source text may contain [DIAGRAM: type] markers where type can be: arrow_flow, pyramid, table, chart, code.
+When you see [DIAGRAM: arrow_flow] → use "arrow_flow" layout for that slide (sequential steps/process).
+[DIAGRAM: pyramid] → use "pyramid" layout (hierarchical tiers).
+[DIAGRAM: table] → use "table" layout (comparisons, data rows).
+[DIAGRAM: chart] → use "chart" layout (quantitative data with labels/values).
+[DIAGRAM: code] → use "code" layout (code snippets, technical examples).
+If no directive, choose the most appropriate layout. Vary layouts - never use the same advanced layout twice in a row.`;
+
+function buildShared(
+  input: GenerationInput,
+  themeLine: string,
+  count: number,
+  images: StudioImage[],
+): string {
+  return [
+    languageInstruction(input.language),
+    themeLine,
+    `Deck length: exactly ${count} slides.`,
+    `Image catalog:\n${imageCatalog(images)}`,
+    input.referenceImage
+      ? 'A reference style image is attached. Match its visual tone when choosing slide types and emphasis.'
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** One editable row on the outline review page. */
+export interface OutlineSlide {
+  title: string;
+  type: SlideLayout;
+}
+
+/**
+ * What passes 0+1 produced, carried across the outline review step so the
+ * user's edits survive into the content and polish passes.
+ */
+export interface OutlineDraft {
+  input: GenerationInput;
+  /** Concrete template — resolved from the analysis when theme was "auto". */
+  theme: ThemeId;
+  title: string;
+  slides: OutlineSlide[];
+  /** Compact pass-0 brief, honoured by the content pass. */
+  analysis: string;
+}
+
+/** Passes 0+1: analyse the source, resolve the theme, plan the outline. */
+export async function generateOutline(
   input: GenerationInput,
   credentials: AiCredentials,
   onProgress: (update: ProgressUpdate) => void,
   signal?: AbortSignal,
-): Promise<GeneratedDeck> {
+): Promise<OutlineDraft> {
   throwIfCancelled(signal);
   const count = Math.min(30, Math.max(5, input.slideCount));
   const source = chunkText(sourceText(input), MAX_SOURCE_CHARS)[0] ?? '';
@@ -718,31 +769,9 @@ export async function generateDeck(
 
   const autoTheme = input.theme === AUTO_THEME;
   const themeSeed = hashSeed(source || input.topic);
-  const buildShared = (themeLine: string) =>
-    [
-      languageInstruction(input.language),
-      themeLine,
-      `Deck length: exactly ${count} slides.`,
-      `Image catalog:\n${imageCatalog(images)}`,
-      input.referenceImage
-        ? 'A reference style image is attached. Match its visual tone when choosing slide types and emphasis.'
-        : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
 
   let resolvedTheme = input.theme;
-  let shared = buildShared(themeInstruction(autoTheme ? null : input.theme));
-
-  const layoutTypes = 'title|section|content|arrow_flow|pyramid|table|chart|code|conclusion';
-  const diagramInstruction = `
-DIAGRAM DIRECTIVES: The source text may contain [DIAGRAM: type] markers where type can be: arrow_flow, pyramid, table, chart, code.
-When you see [DIAGRAM: arrow_flow] → use "arrow_flow" layout for that slide (sequential steps/process).
-[DIAGRAM: pyramid] → use "pyramid" layout (hierarchical tiers).
-[DIAGRAM: table] → use "table" layout (comparisons, data rows).
-[DIAGRAM: chart] → use "chart" layout (quantitative data with labels/values).
-[DIAGRAM: code] → use "code" layout (code snippets, technical examples).
-If no directive, choose the most appropriate layout. Vary layouts - never use the same advanced layout twice in a row.`;
+  let shared = buildShared(input, themeInstruction(autoTheme ? null : input.theme), count, images);
 
   // Pass 0 — analyse before building. The bundled Content Analysis skill
   // tells the model to classify the material (audience, purpose, structure
@@ -783,7 +812,7 @@ ${source}`,
     // Content-driven template: resolve the pseudo theme now that the source
     // has been classified, and re-issue the shared instructions with it.
     resolvedTheme = pickAutoTemplate(analysisStructure, themeSeed);
-    shared = buildShared(themeInstruction(resolvedTheme));
+    shared = buildShared(input, themeInstruction(resolvedTheme), count, images);
   }
   onProgress({
     step: 'outline',
@@ -797,15 +826,49 @@ ${source}`,
     credentials,
     `${DESIGN_SKILL}
 ${skillsFor('outline')}
-${analysisBrief ? `CONTENT ANALYSIS (from the previous pass — honour it):\n${analysisBrief}\n\n` : ''}Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${layoutTypes}"}]}. ${shared}${diagramInstruction}\n\nSource:\n${source}`,
+${analysisBrief ? `CONTENT ANALYSIS (from the previous pass — honour it):\n${analysisBrief}\n\n` : ''}Create a presentation outline. Return strict JSON with this shape: {"title": string, "slides": [{"title": string, "type": "${LAYOUT_TYPES}"}]}. ${shared}${DIAGRAM_INSTRUCTION}\n\nSource:\n${source}`,
     images,
     input.referenceImage,
-    `{"title":string,"slides":[{"title":string,"type":"${layoutTypes}"}]}`,
+    `{"title":string,"slides":[{"title":string,"type":"${LAYOUT_TYPES}"}]}`,
     signal,
   );
   const outline = normalizeOutline(outlinePayload, count);
   enforceDesignSkill(outline.raw);
   onProgress({ step: 'outline', percent: 34, currentText: `${count} slides planned` });
+
+  return {
+    input,
+    theme: resolvedTheme,
+    title: outline.title,
+    slides: outline.raw.map((slide) => ({ title: slide.title, type: slide.type })),
+    analysis: analysisBrief,
+  };
+}
+
+/** Passes 2+3: fill the reviewed outline with content, then polish it. */
+export async function finishDeck(
+  draft: OutlineDraft,
+  credentials: AiCredentials,
+  onProgress: (update: ProgressUpdate) => void,
+  signal?: AbortSignal,
+): Promise<GeneratedDeck> {
+  throwIfCancelled(signal);
+  const input = draft.input;
+  const count = Math.min(30, Math.max(5, input.slideCount));
+  const source = chunkText(sourceText(input), MAX_SOURCE_CHARS)[0] ?? '';
+  const images = input.images.slice(0, MAX_IMAGES);
+  if (!source) throw new AiGenerationError('no_source', 'Add a topic or some source content first.');
+
+  const shared = buildShared(input, themeInstruction(draft.theme), count, images);
+  const analysisBrief = draft.analysis;
+  const outline: RawSlide[] = draft.slides.map((slide) => ({
+    title: slide.title,
+    type: slide.type,
+    bullets: [],
+    notes: '',
+    imageTags: [],
+    imageIndex: null,
+  }));
 
   onProgress({ step: 'content', percent: 40, currentText: 'Writing slide content…' });
   const contentPayload = await jsonPass<ContentPayload>(
@@ -818,10 +881,10 @@ For table slides: include "tableRows" as array of string arrays (header row firs
 For chart slides: include "chartData" with labels, values, and label — only when the numbers are real.
 For code slides: include "codeSnippet" with the code.
 imageTags must reference tags from the image catalog, or be empty.
-${shared}${diagramInstruction}
+${shared}${DIAGRAM_INSTRUCTION}
 
 Outline:
-${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, type: slide.type })))}
+${JSON.stringify(outline.map((slide) => ({ title: slide.title, type: slide.type })))}
 
 Source:
 ${source}`,
@@ -830,8 +893,8 @@ ${source}`,
     '{"slides":[{"title":string,"bullets":string[],"notes":string,"imageTags":string[],"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}',
     signal,
   );
-  mergeContent(outline.raw, contentPayload, images);
-  enforceDesignSkill(outline.raw);
+  mergeContent(outline, contentPayload, images);
+  enforceDesignSkill(outline);
   onProgress({ step: 'content', percent: 68, currentText: 'Content ready' });
 
   onProgress({ step: 'polish', percent: 74, currentText: 'Polishing the deck…' });
@@ -839,34 +902,45 @@ ${source}`,
     credentials,
     `${DESIGN_SKILL}
 ${skillsFor('polish')}
-Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${layoutTypes}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
+Polish this deck for a live presenter. Return strict JSON with this shape: {"slides": [{"title": string, "bullets": string[], "notes": string, "layout": "${LAYOUT_TYPES}", "imageIndex": number|null, "tableRows": string[][], "chartData": {"labels": string[], "values": number[], "label": string}, "codeSnippet": string}]}.
 Tighten wording without dropping important content; keep every substantive bullet (up to ${MAX_CONTENT_BULLETS} per content slide, ${MAX_CONTENT_WORDS} words each), rows, values and code lines. Set imageIndex to a valid catalog index or null.
 Re-check every "layout" against the DESIGN SKILL: a pyramid or arrow_flow tier/step must stay a ${MAX_DIAGRAM_WORDS}-word-or-shorter label, a table must stay 2-${MAX_TABLE_COLUMNS} columns, a chart needs real numbers. Otherwise use "content".
 Preserve tableRows, chartData, and codeSnippet from the draft.
 Ensure layout variety - never repeat the same advanced layout (arrow_flow, pyramid, table, chart, code) consecutively.
-${shared}${diagramInstruction}
+${shared}${DIAGRAM_INSTRUCTION}
 
 Draft:
-${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slide.bullets, notes: slide.notes, layout: slide.type, tableRows: slide.tableRows, chartData: slide.chartData, codeSnippet: slide.codeSnippet })))}`,
+${JSON.stringify(outline.map((slide) => ({ title: slide.title, bullets: slide.bullets, notes: slide.notes, layout: slide.type, tableRows: slide.tableRows, chartData: slide.chartData, codeSnippet: slide.codeSnippet })))}`,
     images,
     input.referenceImage,
-    `{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"${layoutTypes}","imageIndex":number|null,"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}`,
+    `{"slides":[{"title":string,"bullets":string[],"notes":string,"layout":"${LAYOUT_TYPES}","imageIndex":number|null,"tableRows":string[][],"chartData":{"labels":string[],"values":number[],"label":string},"codeSnippet":string}]}`,
     signal,
   );
-  mergePolish(outline.raw, polishPayload);
-  enforceDesignSkill(outline.raw);
-  outline.raw.forEach((slide) => {
+  mergePolish(outline, polishPayload);
+  enforceDesignSkill(outline);
+  outline.forEach((slide) => {
     if (slide.imageIndex !== null && slide.imageIndex >= images.length) slide.imageIndex = null;
   });
   onProgress({ step: 'polish', percent: 92, currentText: 'Deck polished' });
 
   return toDeck(
-    outline.title,
-    outline.raw,
-    autoTheme ? { ...input, theme: resolvedTheme } : input,
-    outline.raw.map((slide) => slide.type),
+    draft.title,
+    outline,
+    { ...input, theme: draft.theme },
+    outline.map((slide) => slide.type),
     images,
   );
+}
+
+/** One-shot path: outline review + finish in a single call. */
+export async function generateDeck(
+  input: GenerationInput,
+  credentials: AiCredentials,
+  onProgress: (update: ProgressUpdate) => void,
+  signal?: AbortSignal,
+): Promise<GeneratedDeck> {
+  const draft = await generateOutline(input, credentials, onProgress, signal);
+  return finishDeck(draft, credentials, onProgress, signal);
 }
 
 export async function regenerateSlide(
