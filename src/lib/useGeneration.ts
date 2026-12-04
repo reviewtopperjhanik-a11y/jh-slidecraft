@@ -21,6 +21,7 @@ import {
 } from './ai-generation';
 import { AUTO_THEME } from './auto-template';
 import { buildPptx, downloadPptx, type PptxResult } from './pptx-export';
+import { buildPdf, downloadPdf } from './pdf-export';
 import {
   base64ToBlob,
   isNativeExport,
@@ -294,6 +295,23 @@ export function useGeneration() {
     }
   }, [t, toast]);
 
+  const exportPdf = useCallback(async () => {
+    try {
+      const current = deckRef.current;
+      if (!current) throw new AiGenerationError('no_deck', t.studio.errors.noDeck);
+      const pdf = await buildPdf(current);
+      if (isNativeExport()) {
+        const saved = await saveExportBlob(pdf.fileName, base64ToBlob(pdf.base64, 'application/pdf'));
+        if (saved) toast.show(`${t.studio.toast.pdfExported} · ${saved.path}`, 'success');
+      } else {
+        downloadPdf(pdf.base64, pdf.fileName);
+        toast.show(t.studio.toast.pdfExported, 'success');
+      }
+    } catch (error) {
+      toast.show(messageOf(error).message, 'error');
+    }
+  }, [t, toast]);
+
   const recreate = useCallback(
     async (index: number, input: GenerationInput) => {
       const current = deckRef.current;
@@ -364,6 +382,7 @@ export function useGeneration() {
     shareDeck,
     exportSafePng,
     shareSafePng,
+    exportPdf,
     recreate,
     replaceSlide,
     clearDeck,

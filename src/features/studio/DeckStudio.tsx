@@ -630,6 +630,7 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
           onShare={() => void generation.shareDeck()}
           onExportPng={() => void generation.exportSafePng()}
           onSharePng={() => void generation.shareSafePng()}
+          onExportPdf={() => void generation.exportPdf()}
           onNewDeck={returnToInput}
           fileName={generation.result.fileName}
         />

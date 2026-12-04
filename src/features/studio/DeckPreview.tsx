@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Download,
   Ellipsis,
+  FileDown,
   FileText,
   ImagePlus,
   Monitor,
@@ -59,6 +60,7 @@ export function DeckPreview({
   onShare,
   onExportPng,
   onSharePng,
+  onExportPdf,
   onNewDeck,
   fileName,
 }: {
@@ -87,6 +89,7 @@ export function DeckPreview({
   onShare: () => void;
   onExportPng: () => void;
   onSharePng: () => void;
+  onExportPdf: () => void;
   onNewDeck: () => void;
   fileName?: string;
 }) {
@@ -184,6 +187,10 @@ export function DeckPreview({
                 <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[12.5px] font-semibold text-ink hover:bg-slate-50" onClick={() => { setMoreOpen(false); onSharePng(); }}>
                   <Share2 className="size-3.5 text-muted" />
                   {t.studio.preview.exportZip}
+                </button>
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[12.5px] font-semibold text-ink hover:bg-slate-50" onClick={() => { setMoreOpen(false); onExportPdf(); }}>
+                  <FileDown className="size-3.5 text-muted" />
+                  {t.studio.preview.pdf}
                 </button>
                 <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[12.5px] font-semibold text-ink hover:bg-slate-50" onClick={() => { setMoreOpen(false); onNewDeck(); }}>
                   <RefreshCw className="size-3.5 text-muted" />
