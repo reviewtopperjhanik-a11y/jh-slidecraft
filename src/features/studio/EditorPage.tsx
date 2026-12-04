@@ -105,7 +105,9 @@ const BASE_STYLE_KEYS = ['opacity', 'rotation', 'flipH', 'flipV', 'shadowBlur', 
 export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }: EditorPageProps) {
   const { t } = useI18n();
   const toast = useToast();
+  const { activeProvider, getKey } = useByok();
   const [draft, setDraft] = useState<GeneratedDeck>(() => structuredClone(deck));
+  const [aiImageBusy, setAiImageBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<GeneratedDeck[]>([]);
   const [redoStack, setRedoStack] = useState<GeneratedDeck[]>([]);
@@ -317,6 +319,32 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
       addElement(createImageElement(await blobToBase64(compressed)));
     } catch {
       toast.show(t.studio.errors.photoNoteError, 'error');
+    }
+  }
+
+  /** Nano Banana: illustrate the current slide from its own title/bullets. */
+  async function generateAiImage() {
+    if (aiImageBusy || !slide) return;
+    if (activeProvider !== 'gemini') {
+      toast.show(t.studio.errors.aiImageGemini, 'error');
+      return;
+    }
+    setAiImageBusy(true);
+    try {
+      const key = await getKey('gemini');
+      const result = await generateSlideImage(
+        slideImagePrompt(slide.title, slide.bullets),
+        { key },
+      );
+      addElement(createImageElement(`data:${result.mime};base64,${result.base64}`));
+      toast.show(t.studio.toast.aiImageDone, 'success');
+    } catch (error) {
+      const message = error instanceof Error && error.message.trim()
+        ? error.message.trim()
+        : t.studio.errors.aiImageFailed;
+      toast.show(message, 'error');
+    } finally {
+      setAiImageBusy(false);
     }
   }
 
@@ -844,6 +872,7 @@ export function EditorPage({ deck, activeIndex, onSelectSlide, onSave, onExit }:
           <Button variant={panel === 'icons' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Sticker className="size-3.5" />} onClick={() => setPanel(panel === 'icons' ? null : 'icons')}>{t.studio.editor.addIcon}</Button>
           <Button variant="secondary" size="sm" leadingIcon={<Type className="size-3.5" />} onClick={() => addElement(createTextElement(draft))}>{t.studio.editor.addText}</Button>
           <Button variant="secondary" size="sm" leadingIcon={<ImagePlus className="size-3.5" />} onClick={() => imageInputRef.current?.click()}>{t.studio.editor.addImage}</Button>
+          <Button variant="secondary" size="sm" loading={aiImageBusy} loadingLabel={t.studio.editor.aiImageBusy} leadingIcon={<Sparkles className="size-3.5" />} onClick={() => void generateAiImage()}>{t.studio.editor.aiImage}</Button>
           <Button variant={panel === 'background' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Layers className="size-3.5" />} onClick={() => setPanel(panel === 'background' ? null : 'background')}>{t.studio.editor.background}</Button>
           <Button variant={panel === 'layout' ? 'primary' : 'secondary'} size="sm" leadingIcon={<LayoutTemplate className="size-3.5" />} onClick={() => setPanel(panel === 'layout' ? null : 'layout')}>{t.studio.editor.applyLayout}</Button>
           <Button variant={panel === 'transition' ? 'primary' : 'secondary'} size="sm" leadingIcon={<Play className="size-3.5" />} onClick={() => setPanel(panel === 'transition' ? null : 'transition')}>{t.studio.editor.transition}</Button>
@@ -1021,4 +1050,3 @@ function RangeField({
     </label>
   );
 }
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              
