@@ -437,18 +437,27 @@ async function callModel(
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(credentials.model)}:generateContent?key=${encodeURIComponent(credentials.key)}`;
+    // Gemini 3+ models think (medium) by default and thinking tokens count
+    // against maxOutputTokens, which made big passes crawl past the request
+    // timeout or come back truncated. Ask for the lowest thinking level they
+    // accept; older ids (2.x) reject thinkingConfig, so they stay untouched.
+    const thinkingLow = /^gemini-[3-9][.-]/.test(credentials.model);
     const buildBody = (jsonMode: boolean) => ({
       contents: [{ role: 'user', parts }],
       generationConfig: {
         temperature: 0.65,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 16_384,
+        ...(thinkingLow ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
         ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
       },
     });
-    let response = await postJson<GeminiResponse>(endpoint, {}, buildBody(true), 120_000, signal);
+    // Thinking models can legitimately take minutes on a large JSON pass, so
+    // give native reads a generous window before giving up.
+    const GENERATION_TIMEOUT_MS = 180_000;
+    let response = await postJson<GeminiResponse>(endpoint, {}, buildBody(true), GENERATION_TIMEOUT_MS, signal);
     throwIfCancelled(signal);
     if (response.status === 400) {
-      response = await postJson<GeminiResponse>(endpoint, {}, buildBody(false), 120_000, signal);
+      response = await postJson<GeminiResponse>(endpoint, {}, buildBody(false), GENERATION_TIMEOUT_MS, signal);
       throwIfCancelled(signal);
     }
     if (response.status < 200 || response.status >= 300) {

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Check, Circle, Loader2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { Dictionary } from '@/i18n/en';
@@ -27,6 +28,20 @@ export function LoadingPage({
   t, percent, step, currentText, error, onCancel, onRetry,
 }: LoadingPageProps) {
   const activeIndex = STEP_ORDER.indexOf(step);
+
+  // Heartbeat: a slow AI pass must never look frozen. The counter ticks from
+  // mount so the user (and any bug report) can see the wait is still alive.
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (error) return undefined;
+    const started = Date.now();
+    setElapsed(0);
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [error]);
+  const elapsedLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
 
   return (
     <main className="flex min-h-[calc(100dvh-8rem)] w-full items-center justify-center px-4 py-8">
@@ -92,7 +107,10 @@ export function LoadingPage({
           />
         </div>
         {currentText && !error ? (
-          <p className="mt-3 truncate text-[11.5px] text-muted">{currentText}</p>
+          <p className="mt-3 truncate text-[11.5px] text-muted">
+            {currentText}
+            <span className="ml-1.5 font-mono text-iris/70" aria-label="elapsed time">· {elapsedLabel}</span>
+          </p>
         ) : null}
 
         <div className="mt-6 flex justify-center gap-2">
