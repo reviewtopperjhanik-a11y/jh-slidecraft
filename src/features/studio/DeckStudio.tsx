@@ -6,7 +6,7 @@ import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/useToast';
 import { DECK_LANGUAGES, type DeckLanguageId } from '@/config/languages';
 import { PROVIDERS } from '@/config/providers';
-import { getTemplate, listTemplates, type TemplateDefinition, type ThemeId } from '@/config/themes';
+import { getTemplate, isThemeId, listTemplates, type TemplateDefinition, type ThemeId } from '@/config/themes';
 import { useByok } from '@/features/byok/useByok';
 import { useSettings } from '@/features/settings/useSettings';
 import { useI18n } from '@/i18n/useI18n';
@@ -15,6 +15,9 @@ import { useBackHandler } from '@/lib/back-navigation';
 import { exportHandout } from '@/lib/handout';
 import { blobToBase64, compressImage } from '@/lib/image-compression';
 import { extractPdfText } from '@/lib/pdf-import';
+import { getStored, setStored } from '@/lib/storage';
+import { STORAGE_KEYS } from '@/lib/storageKeys';
+import { AUTO_THEME } from '@/lib/auto-template';
 import {
   clearRemoteTemplates,
   hydrateRemoteTemplates,
@@ -79,8 +82,35 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
   const [language, setLanguage] = useState<DeckLanguageId>(deckLanguage);
   const [slideCount, setSlideCount] = useState(10);
   const [theme, setTheme] = useState<ThemeId>(() =>
-    initialTemplateId && getTemplate(initialTemplateId) ? initialTemplateId : 'editorial',
+    initialTemplateId && getTemplate(initialTemplateId) ? initialTemplateId : AUTO_THEME,
   );
+  // The choice survives restarts: a pinned template stays pinned, "auto"
+  // stays the content-driven default. Hydration must finish before the first
+  // write, otherwise the default would clobber the stored value.
+  const [themeHydrated, setThemeHydrated] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (!initialTemplateId) {
+        try {
+          const stored = await getStored(STORAGE_KEYS.lastTheme);
+          if (!cancelled && stored && (stored === AUTO_THEME || isThemeId(stored))) {
+            setTheme(stored);
+          }
+        } catch {
+          // Preferences unavailable — keep the default.
+        }
+      }
+      if (!cancelled) setThemeHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialTemplateId]);
+  useEffect(() => {
+    if (!themeHydrated) return;
+    void setStored(STORAGE_KEYS.lastTheme, theme).catch(() => undefined);
+  }, [theme, themeHydrated]);
   const [templates, setTemplates] = useState<TemplateDefinition[]>(() => listTemplates());
   const [syncingTemplates, setSyncingTemplates] = useState(false);
   const [templateSync, setTemplateSync] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -163,7 +193,9 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
       const result = await syncTemplatesFromGithub();
       setTemplates(listTemplates());
       // A re-sync can drop the template that was selected.
-      setTheme((current) => (getTemplate(current) ? current : 'editorial'));
+      setTheme((current) =>
+        current === AUTO_THEME || getTemplate(current) ? current : AUTO_THEME,
+      );
       setTemplateSync({
         tone: 'ok',
         text: t.studio.controls.syncDone.replace('{count}', String(result.total)),
@@ -183,8 +215,8 @@ export function DeckStudio({ onBackToHub, studioMode = 'ai', initialTemplateId }
     await clearRemoteTemplates();
     setTemplates(listTemplates());
     setTemplateSync(null);
-    // A removed template can no longer render, so fall back to the default.
-    setTheme((current) => (getTemplate(current)?.remote ? 'editorial' : current));
+    // A removed template can no longer render, so fall back to auto.
+    setTheme((current) => (getTemplate(current)?.remote ? AUTO_THEME : current));
   }, []);
 
   const humanTouchScore = useMemo(

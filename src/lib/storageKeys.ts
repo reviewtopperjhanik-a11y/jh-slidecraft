@@ -9,6 +9,7 @@ export const STORAGE_KEYS = {
   providerMeta: (provider: ProviderId) => `jh.byok.meta.${provider}`,
   providerSecret: (provider: ProviderId) => `jh.byok.secret.${provider}`,
   remoteTemplates: 'jh.templates.remote.v1',
+  lastTheme: 'jh.studio.theme',
 } as const;
 
 export const WEB_VAULT_KEY = 'jh.vault.webKey.v1';

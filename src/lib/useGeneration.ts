@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/useToast';
 import { useByok } from '@/features/byok/useByok';
+import { themeLabel } from '@/config/themes';
 import {
   materializeDeck,
   blankSlide,
@@ -15,6 +16,7 @@ import {
   type GenerationStep,
   type ProgressUpdate,
 } from './ai-generation';
+import { AUTO_THEME } from './auto-template';
 import { buildPptx, downloadPptx, type PptxResult } from './pptx-export';
 import {
   base64ToBlob,
@@ -112,7 +114,12 @@ export function useGeneration() {
         setStatus('done');
         setProgress({ step: 'export', percent: 100, currentText: t.studio.progress.complete });
         setResult({ success: true, fileName: exported.fileName });
-        toast.show(t.studio.toast.generated, 'success');
+        toast.show(
+          input.theme === AUTO_THEME
+            ? t.studio.toast.generatedAuto.replace('{name}', themeLabel(generated.theme))
+            : t.studio.toast.generated,
+          'success',
+        );
         return true;
       } catch (error) {
         if (controller.signal.aborted) return false;
@@ -138,11 +145,14 @@ export function useGeneration() {
 
   const createBlankDeck = useCallback(
     async (input: GenerationInput): Promise<GeneratedDeck | null> => {
+      // A blank deck has no content to analyse, so "auto" falls back to the
+      // neutral built-in template.
+      const theme = input.theme === AUTO_THEME ? 'editorial' : input.theme;
       const deck: GeneratedDeck = {
         title: input.topic.trim() || t.studio.preview.newSlideTitle,
         language: input.language,
-        theme: input.theme,
-        slides: [blankSlide(1, t.studio.preview.newSlideTitle, input.theme)],
+        theme,
+        slides: [blankSlide(1, t.studio.preview.newSlideTitle, theme)],
       };
       await commitDeck(deck);
       setStatus('done');

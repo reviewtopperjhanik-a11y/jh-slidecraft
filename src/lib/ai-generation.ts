@@ -11,6 +11,7 @@ import type {
 } from '@/features/studio/types';
 import { sourceText } from '@/features/studio/types';
 import { chunkText } from './api-resilience';
+import { AUTO_THEME, hashSeed, pickAutoTemplate } from './auto-template';
 import { skillsFor } from './skills';
 import { HttpRequestError, postJson } from './http';
 
@@ -373,7 +374,12 @@ const LAYOUT_INTENT: Record<LayoutPreset, string> = {
   chart: 'one chart, only for real numeric trends',
 };
 
-function themeInstruction(theme: ThemeId): string {
+function themeInstruction(theme: ThemeId | null): string {
+  // `null` means "auto": the concrete template is chosen after pass-0 has
+  // classified the source, so this line only keeps the model on neutral ground.
+  if (theme === null) {
+    return 'Visual direction: Auto — keep the tone neutral for now; the concrete template is chosen from the content analysis and applies from the outline onwards.';
+  }
   const template = getTemplate(theme);
   if (!template) return 'Balanced, clear and professional.';
   const tone = template.tone ?? CATEGORY_TONE[template.category];
@@ -710,17 +716,23 @@ export async function generateDeck(
   const images = input.images.slice(0, MAX_IMAGES);
   if (!source) throw new AiGenerationError('no_source', 'Add a topic or some source content first.');
 
-  const shared = [
-    languageInstruction(input.language),
-    themeInstruction(input.theme),
-    `Deck length: exactly ${count} slides.`,
-    `Image catalog:\n${imageCatalog(images)}`,
-    input.referenceImage
-      ? 'A reference style image is attached. Match its visual tone when choosing slide types and emphasis.'
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const autoTheme = input.theme === AUTO_THEME;
+  const themeSeed = hashSeed(source || input.topic);
+  const buildShared = (themeLine: string) =>
+    [
+      languageInstruction(input.language),
+      themeLine,
+      `Deck length: exactly ${count} slides.`,
+      `Image catalog:\n${imageCatalog(images)}`,
+      input.referenceImage
+        ? 'A reference style image is attached. Match its visual tone when choosing slide types and emphasis.'
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+  let resolvedTheme = input.theme;
+  let shared = buildShared(themeInstruction(autoTheme ? null : input.theme));
 
   const layoutTypes = 'title|section|content|arrow_flow|pyramid|table|chart|code|conclusion';
   const diagramInstruction = `
@@ -738,6 +750,7 @@ If no directive, choose the most appropriate layout. Vary layouts - never use th
   // evidence instead of guessing.
   onProgress({ step: 'analyze', percent: 6, currentText: 'Analysing your content…' });
   let analysisBrief = '';
+  let analysisStructure: string | undefined;
   try {
     const analysisPayload = await jsonPass<AnalysisPayload>(
       credentials,
@@ -760,12 +773,26 @@ ${source}`,
       signal,
     );
     analysisBrief = formatAnalysis(analysisPayload);
+    analysisStructure = analysisPayload.structure;
   } catch (error) {
     if (isCancelled(error)) throw error;
     // Analysis is an enhancement: a failed pass must not block generation.
     analysisBrief = '';
   }
-  onProgress({ step: 'outline', percent: 12, currentText: 'Planning the outline…' });
+  if (autoTheme) {
+    // Content-driven template: resolve the pseudo theme now that the source
+    // has been classified, and re-issue the shared instructions with it.
+    resolvedTheme = pickAutoTemplate(analysisStructure, themeSeed);
+    shared = buildShared(themeInstruction(resolvedTheme));
+  }
+  onProgress({
+    step: 'outline',
+    percent: 12,
+    currentText:
+      autoTheme && resolvedTheme !== AUTO_THEME
+        ? `Template: ${getTemplate(resolvedTheme)?.name ?? resolvedTheme} · Planning the outline…`
+        : 'Planning the outline…',
+  });
   const outlinePayload = await jsonPass<OutlinePayload>(
     credentials,
     `${DESIGN_SKILL}
@@ -833,7 +860,13 @@ ${JSON.stringify(outline.raw.map((slide) => ({ title: slide.title, bullets: slid
   });
   onProgress({ step: 'polish', percent: 92, currentText: 'Deck polished' });
 
-  return toDeck(outline.title, outline.raw, input, outline.raw.map((slide) => slide.type), images);
+  return toDeck(
+    outline.title,
+    outline.raw,
+    autoTheme ? { ...input, theme: resolvedTheme } : input,
+    outline.raw.map((slide) => slide.type),
+    images,
+  );
 }
 
 export async function regenerateSlide(

@@ -172,7 +172,7 @@ export const en = {
       modelLabel: 'Model',
       modelHelper: 'Model IDs can change. Choose “Custom” to type one.',
       customModel: 'Custom model ID',
-      customModelPlaceholder: 'e.g. gemini-2.5-flash',
+      customModelPlaceholder: 'e.g. gemini-3.8-flash',
       customOption: 'Custom model…',
       saveKey: 'Save key',
       replaceKey: 'Replace key',
@@ -352,7 +352,10 @@ export const en = {
       customHint: 'Set the name in Settings → Language, then come back here.',
       slides: 'Slide count',
       theme: 'Theme',
-      themeHint: 'Themes shape the wording and the visual tone of the deck.',
+      themeHint: 'Auto picks a template that matches your content — or choose one yourself.',
+      autoTheme: 'Auto · best fit',
+      autoThemeHint: 'Picks a template that matches the deck content.',
+      autoThemeShort: 'Matches content',
       themes: {
         editorial: 'Editorial',
         classroom: 'Classroom',
@@ -668,6 +671,7 @@ export const en = {
     },
     toast: {
       generated: 'Deck generated',
+      generatedAuto: 'Deck generated · template: {name}',
       exported: 'PowerPoint exported',
       shared: 'Deck shared',
       slideRecreated: 'Slide recreated',

@@ -56,7 +56,17 @@ export function ByokProvider({ children }: { children: ReactNode }) {
 
       PROVIDER_IDS.forEach((provider, index) => {
         const model = storedModels[index];
-        if (model && model.trim()) nextModels[provider] = model.trim();
+        if (model && model.trim()) {
+          const trimmed = model.trim();
+          // The Gemini 2.5 ids are routed away from themselves since
+          // 2026-12-01 (2.5-flash now serves the lite model), so a stored
+          // 2.5 choice silently degrades — migrate it to the current default.
+          const stale = provider === 'gemini' && /^gemini-2\./.test(trimmed);
+          nextModels[provider] = stale ? PROVIDERS[provider].defaultModel : trimmed;
+          if (stale) {
+            void setStored(STORAGE_KEYS.providerModel(provider), PROVIDERS[provider].defaultModel);
+          }
+        }
 
         const savedMeta = storedMetas[index];
         const savedSecret = storedSecrets[index];

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CloudDownload, Palette, X } from 'lucide-react';
+import { Check, ChevronDown, CloudDownload, Palette, Sparkles, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -9,6 +9,7 @@ import {
 } from '@/config/themes';
 import type { Dictionary } from '@/i18n/en';
 import { useI18n } from '@/i18n/useI18n';
+import { AUTO_THEME } from '@/lib/auto-template';
 import { cn } from '@/lib/cn';
 import { createTemplateCoverDeck } from '@/lib/template-preview';
 import { SlideCanvas } from './SlideCanvas';
@@ -33,8 +34,9 @@ export function TemplateTrigger({
   open: boolean;
   onToggle: () => void;
 }) {
+  const isAuto = value === AUTO_THEME;
   const selected = useMemo(
-    () => templates.find((item) => item.id === value) ?? templates[0],
+    () => (value === AUTO_THEME ? undefined : templates.find((item) => item.id === value) ?? templates[0]),
     [templates, value],
   );
   const palette = selected?.palette;
@@ -55,23 +57,36 @@ export function TemplateTrigger({
         )}
       >
         <span
-          className="relative block size-7 shrink-0 overflow-hidden rounded-md border border-black/10"
-          style={{ backgroundColor: palette ? `#${palette.background}` : '#F8FAFC' }}
+          className={cn(
+            'relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md border border-black/10',
+            !isAuto && 'block',
+          )}
+          style={
+            isAuto
+              ? { background: 'linear-gradient(135deg,#6366F1,#A855F7)' }
+              : { backgroundColor: palette ? `#${palette.background}` : '#F8FAFC' }
+          }
           aria-hidden="true"
         >
-          <span
-            className="absolute inset-y-0 left-0 block w-1.5"
-            style={{ backgroundColor: palette ? `#${palette.accent}` : '#4F46E5' }}
-          />
+          {isAuto ? (
+            <Sparkles className="size-3.5 text-white" />
+          ) : (
+            <span
+              className="absolute inset-y-0 left-0 block w-1.5"
+              style={{ backgroundColor: palette ? `#${palette.accent}` : '#4F46E5' }}
+            />
+          )}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13.5px] font-semibold text-ink">
-            {selected?.name ?? value}
+            {isAuto ? t.studio.controls.autoTheme : (selected?.name ?? value)}
           </span>
           <span className="block truncate text-[10.5px] text-muted">
-            {selected
-              ? t.studio.controls.templateCategories[selected.category]
-              : t.studio.controls.templateLibrary}
+            {isAuto
+              ? t.studio.controls.autoThemeHint
+              : selected
+                ? t.studio.controls.templateCategories[selected.category]
+                : t.studio.controls.templateLibrary}
           </span>
         </span>
         <ChevronDown
@@ -187,6 +202,36 @@ export function TemplateGallery({
       </div>
 
       <div className="mt-2 grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-3 lg:grid-cols-4">
+        {filter === 'all' ? (
+          <button
+            type="button"
+            aria-pressed={value === AUTO_THEME}
+            title={t.studio.controls.autoThemeHint}
+            onClick={() => onSelect(AUTO_THEME)}
+            className={cn(
+              'rounded-xl border p-1.5 text-left transition-[border-color,box-shadow]',
+              value === AUTO_THEME
+                ? 'border-iris shadow-[0_0_0_2px_rgba(79,70,229,0.16)]'
+                : 'border-slate-200 hover:border-slate-300',
+            )}
+          >
+            <span
+              className="relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-lg border border-black/5"
+              style={{ background: 'linear-gradient(135deg,#6366F1,#A855F7)' }}
+            >
+              <Sparkles className="size-5 text-white" aria-hidden="true" />
+            </span>
+            <span className="mt-1.5 flex items-center gap-1">
+              <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">
+                {t.studio.controls.autoTheme}
+              </span>
+              {value === AUTO_THEME ? <Check className="size-3.5 shrink-0 text-iris" /> : null}
+            </span>
+            <span className="block truncate text-[9.5px] text-muted">
+              {t.studio.controls.autoThemeShort}
+            </span>
+          </button>
+        ) : null}
         {visible.map((template) => {
           const selected = template.id === value;
           const coverDeck = covers[template.id];

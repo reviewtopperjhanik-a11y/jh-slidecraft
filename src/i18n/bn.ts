@@ -175,7 +175,7 @@ export const bn: Dictionary = {
       modelLabel: 'মডেল',
       modelHelper: 'মডেল আইডি বদলাতে পারে। নিজের আইডি লিখতে “কাস্টম” বেছে নিন।',
       customModel: 'কাস্টম মডেল আইডি',
-      customModelPlaceholder: 'যেমন gemini-2.5-flash',
+      customModelPlaceholder: 'যেমন gemini-3.8-flash',
       customOption: 'কাস্টম মডেল…',
       saveKey: 'কী সংরক্ষণ করুন',
       replaceKey: 'কী বদলান',
@@ -355,7 +355,10 @@ export const bn: Dictionary = {
       customHint: 'সেটিংস → ভাষায় নামটি সেট করুন, তারপর এখানে ফিরে আসুন।',
       slides: 'স্লাইড সংখ্যা',
       theme: 'থিম',
-      themeHint: 'থিম ডেকের শব্দ বেছে নেওয়া ও দৃশ্য স্বর নির্ধারণ করে।',
+      themeHint: 'অটো কনটেন্টের সাথে মিলে এমন টেমপ্লেট বেছে নেয় — আপনি চাইলে নিজেও বেছে নিতে পারেন।',
+      autoTheme: 'অটো · সেরা ফিট',
+      autoThemeHint: 'ডেকের কনটেন্টের সাথে মানানসই টেমপ্লেট বেছে নেয়।',
+      autoThemeShort: 'কনটেন্ট অনুযায়ী',
       themes: {
         editorial: 'সম্পাদকীয়',
         classroom: 'শ্রেণীকক্ষ',
@@ -666,6 +669,7 @@ export const bn: Dictionary = {
     },
     toast: {
       generated: 'ডেক তৈরি হয়েছে',
+      generatedAuto: 'ডেক তৈরি হয়েছে · টেমপ্লেট: {name}',
       exported: 'পাওয়ারপয়েন্ট রপ্তানি হয়েছে',
       shared: 'ডেক শেয়ার হয়েছে',
       slideRecreated: 'স্লাইড পুনরায় তৈরি হয়েছে',
