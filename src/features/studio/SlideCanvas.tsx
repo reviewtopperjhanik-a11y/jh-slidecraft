@@ -123,7 +123,9 @@ export function SlideCanvas({
     if (value === themeColors.accent.toLowerCase()) return '#00FFFF';
     if (value === themeColors.accentSoft.toLowerCase()) return '#003B3B';
     if (value === themeColors.muted.toLowerCase()) return '#AAAAAA';
-    if (value === themeColors.background.toLowerCase()) return '#000000';
+    // Text never collapses to the canvas colour: a white cover title on a
+    // white-background theme must stay white once the canvas goes black.
+    if (value === themeColors.background.toLowerCase() && role !== 'text') return '#000000';
     if (role === 'text') return '#FFFFFF';
     if (role === 'stroke') return '#00FFFF';
     return '#111827';
@@ -273,7 +275,14 @@ export function SlideCanvas({
 
   function renderShapeSvg(element: Extract<SlideElement, { type: 'shape' }>) {
     const isLine = element.shape === 'line';
-    const fill = isLine ? 'none' : projectColor(element.fill, 'fill');
+    // A full-bleed shape is the slide's canvas (the bold cover/section
+    // slides), not an accent chip: in projector mode it must go dark like
+    // every other background so its light text stays readable.
+    const isCanvas =
+      element.x <= 0 && element.y <= 0 && element.w >= SLIDE_WIDTH && element.h >= SLIDE_HEIGHT;
+    const fill = isLine
+      ? 'none'
+      : projectColor(projectorMode && isCanvas ? themeColors.background : element.fill, 'fill');
     const stroke = projectColor(element.stroke, 'stroke');
     const strokeWidth = Math.max(0, element.strokeWidth);
     // The path lives in a 0–100 box that is stretched to the element size, so

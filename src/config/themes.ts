@@ -12,6 +12,52 @@ interface RealTemplateJson {
   source?: string;
 }
 
+/**
+ * Category tints. Every extracted .pptx template ships a plain white canvas,
+ * so decks generated from different topics all looked identical however the
+ * auto-picker varied the id. Each category (except minimal, which keeps its
+ * neutral canvas) gets a barely-there tint — applied only over near-white
+ * backgrounds — so the chosen template reads at a glance.
+ */
+const CATEGORY_TINTS: Partial<Record<ThemeCategory, string>> = {
+  academic: '#EEF4FF',
+  business: '#FFF9EF',
+  engineering: '#EEF2F6',
+  medical: '#ECF9F3',
+  pitch: '#FFF6E9',
+};
+
+function isNearWhite(hex: string): boolean {
+  const value = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(value)) return false;
+  const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(value.slice(i, i + 2), 16));
+  return r >= 245 && g >= 245 && b >= 245;
+}
+
+/** Copy of `definition` carrying the category tint on a white canvas. */
+function tinted(definition: TemplateDefinition): TemplateDefinition {
+  const tint = CATEGORY_TINTS[definition.category];
+  if (!tint || !isNearWhite(definition.palette.background)) return definition;
+  // Sample slides baked their own white canvas; retint it so gallery
+  // previews match what a generated deck will actually look like.
+  const slides = definition.slides?.map((slide) => {
+    const bg = slide.background;
+    if (!bg) return slide;
+    if (bg.kind === 'solid' && isNearWhite(bg.color)) {
+      return { ...slide, background: { ...bg, color: tint } };
+    }
+    if (bg.kind === 'gradient' && isNearWhite(bg.color) && (!bg.color2 || isNearWhite(bg.color2))) {
+      return { ...slide, background: { ...bg, color: tint, color2: tint } };
+    }
+    return slide;
+  });
+  return {
+    ...definition,
+    palette: { ...definition.palette, background: tint },
+    ...(slides ? { slides } : {}),
+  };
+}
+
 const REAL_TEMPLATES: TemplateDefinition[] = (realTemplatesJson.templates as RealTemplateJson[]).map((t) => ({
   id: t.id,
   name: t.name,
@@ -130,10 +176,11 @@ const registry = new Map<string, TemplateDefinition>();
 const builtinIds = new Set(BUILTIN_TEMPLATES.map((item) => item.id));
 
 function indexTemplate(definition: TemplateDefinition): void {
-  registry.set(definition.id, definition);
-  TEMPLATE_BY_ID[definition.id] = definition;
-  DECK_THEMES[definition.id] = definition.palette;
-  if (!THEME_IDS.includes(definition.id)) THEME_IDS.push(definition.id);
+  const def = tinted(definition);
+  registry.set(def.id, def);
+  TEMPLATE_BY_ID[def.id] = def;
+  DECK_THEMES[def.id] = def.palette;
+  if (!THEME_IDS.includes(def.id)) THEME_IDS.push(def.id);
 }
 
 for (const definition of BUILTIN_TEMPLATES) indexTemplate(definition);

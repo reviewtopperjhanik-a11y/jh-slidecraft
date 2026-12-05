@@ -1,4 +1,5 @@
 import { DECK_THEMES, getTemplate } from '@/config/themes';
+import { hexToRgb, mixHex } from '@/lib/color';
 import { SLIDE_HEIGHT, SLIDE_WIDTH, clamp } from '@/lib/slide-geometry';
 import {
   newSlideElementId,
@@ -45,6 +46,40 @@ function palette(deck: GeneratedDeck): Palette {
       : `${theme.font}, sans-serif`,
     wide,
   };
+}
+
+/**
+ * Text colour that stays readable on top of `bg`. Uses WCAG relative
+ * luminance so a bold accent-filled cover slide keeps its contrast in both
+ * light and dark accents: white, dark slate and pure black are each tried
+ * and the highest-contrast one wins (one of them always clears 4.5:1).
+ */
+function readableOn(bg: string): string {
+  const [r, g, b] = hexToRgb(bg).map((channel) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const contrastWith = (ink: string): number => {
+    const [ir, ig, ib] = hexToRgb(ink).map((channel) => {
+      const c = channel / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    const inkLuminance = 0.2126 * ir + 0.7152 * ig + 0.0722 * ib;
+    const [hi, lo] = inkLuminance > luminance ? [inkLuminance, luminance] : [luminance, inkLuminance];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const candidates = ['#FFFFFF', '#0F172A', '#000000'];
+  let best = candidates[0];
+  let bestRatio = 0;
+  for (const candidate of candidates) {
+    const ratio = contrastWith(candidate);
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      best = candidate;
+    }
+  }
+  return best;
 }
 
 /** Average glyph advance as a fraction of the font size. */
@@ -234,47 +269,65 @@ function bulletLines(slide: GeneratedSlide): string[] {
 
 function buildTitleElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
   const subtitle = slide.bullets[0] ?? '';
+  const ink = readableOn(p.accent);
+  const sub = mixHex(ink, p.accent, 0.15);
   return [
-    shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+    // Bold cover: the whole canvas takes the accent so the deck's palette
+    // reads instantly, whatever topic the auto-picker chose. Filled as a
+    // background-role rect so projector mode maps it to black + white text.
+    shape('rect', 0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, p, {
+      fill: p.accent,
+      stroke: p.accent,
+      strokeWidth: 0,
+      locked: true,
+    }),
     text(slide.title, 92, 200, 1040, 230, p, {
       fontSize: autoFontSize(slide.title, 62, 1040, 230, p, 1.1),
       bold: true,
       align: 'center',
-      color: p.text,
+      color: ink,
       lineHeight: 1.1,
     }),
     text(subtitle, 160, 450, 960, 100, p, {
       fontSize: autoFontSize(subtitle, 28, 960, 100, p, 1.3),
       align: 'center',
-      color: p.muted,
+      color: sub,
     }),
     text('JH SLIDECRAFT', 92, 640, 600, 40, p, {
       fontSize: 16,
       bold: true,
-      color: p.accent,
+      color: ink,
     }),
   ];
 }
 
 function buildSectionElements(slide: GeneratedSlide, p: Palette): SlideElement[] {
   const subtitle = slide.bullets[0] ?? '';
+  const ink = readableOn(p.accent);
+  const sub = mixHex(ink, p.accent, 0.15);
   return [
-    shape('rect', 0, 0, 14, SLIDE_HEIGHT, p, { fill: p.accent, stroke: p.accent, strokeWidth: 0 }),
+    shape('rect', 0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, p, {
+      fill: p.accent,
+      stroke: p.accent,
+      strokeWidth: 0,
+      locked: true,
+    }),
     text(slide.title, 110, 240, 1060, 220, p, {
       fontSize: autoFontSize(slide.title, 58, 1060, 220, p, 1.1),
       bold: true,
       align: 'center',
+      color: ink,
       lineHeight: 1.1,
     }),
     text(subtitle, 160, 480, 960, 90, p, {
       fontSize: autoFontSize(subtitle, 27, 960, 90, p, 1.3),
       align: 'center',
-      color: p.muted,
+      color: sub,
     }),
     text('JH SLIDECRAFT', 110, 640, 600, 40, p, {
       fontSize: 16,
       bold: true,
-      color: p.accent,
+      color: ink,
     }),
   ];
 }
